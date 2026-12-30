@@ -47,6 +47,7 @@ small { display: block; font-size: 12px; }
 /* Inicio */
 .home { max-width: 640px; margin: 0 auto; padding: 32px 24px; display: flex; flex-direction: column; gap: 24px; min-height: 100%; }
 .home header { display: flex; justify-content: space-between; align-items: center; }
+.home h1 { display: flex; align-items: center; gap: 8px; }
 .dropzone { display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; height: 220px; border: 2px dashed var(--line); background: var(--panel); border-radius: 12px; }
 .dropzone strong { font-size: 18px; }
 .dropzone span { color: var(--muted); }

@@ -2,6 +2,7 @@ import { useEffect, useState, type DragEvent } from 'react'
 import { PRESETS } from '../../../shared/styles'
 import type { Engine, Language, OpenedVideo, ProjectSummary, PublicSettings } from '../../../shared/types'
 import type { Run } from '../App'
+import logo from '../assets/logo.png'
 import { formatTime } from '../time'
 
 interface Props {
@@ -59,7 +60,10 @@ export function Home({ settings, run, open, onSettings }: Props) {
       onDrop={drop}
     >
       <header>
-        <h1>SubSub</h1>
+        <h1>
+          <img src={logo} alt="" width={44} height={44} />
+          SubSub
+        </h1>
         <button onClick={onSettings}>Ajustes</button>
       </header>
 

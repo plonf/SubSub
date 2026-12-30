@@ -15,6 +15,7 @@ extraResources:
 npmRebuild: false
 
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: x64
@@ -26,6 +27,7 @@ nsis:
   artifactName: SubSub-Windows.exe
 
 mac:
+  icon: build/icon.icns
   target:
     - target: dmg
       arch: arm64
@@ -40,6 +42,7 @@ dmg:
   artifactName: SubSub-Mac.dmg
 
 linux:
+  icon: build/icon.png
   target: dir
   extraResources:
     - from: resources/bin/linux-x64
