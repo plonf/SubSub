@@ -1,0 +1,84 @@
+# Compila los instaladores de Windows y Mac, los prueba y los publica en "Releases".
+name: Instaladores
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'test/**', 'resources/**', 'scripts/**', 'build/**', 'package*.json', '*.config.ts', 'electron-builder.yml', '.github/workflows/build.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: instaladores
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist:win
+            installer: dist/SubSub-Windows.exe
+          - os: macos-15
+            script: dist:mac
+            installer: dist/SubSub-Mac.dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run ffmpeg
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run ${{ matrix.script }}
+
+      - name: Probar la app empaquetada (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\prueba"
+          $p = Start-Process -FilePath "dist\win-unpacked\SubSub.exe" -ArgumentList "--self-test=$dir" -Wait -PassThru
+          Get-Content "$dir\resultado.txt"
+          exit $p.ExitCode
+
+      - name: Probar la app empaquetada (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          dir="$RUNNER_TEMP/prueba"
+          status=0
+          dist/mac-arm64/SubSub.app/Contents/MacOS/SubSub --self-test="$dir" || status=$?
+          cat "$dir/resultado.txt"
+          exit $status
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}
+          path: ${{ matrix.installer }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: instaladores
+          merge-multiple: true
+      - name: Publicar la última versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete ultima-version --cleanup-tag --yes || true
+          gh release create ultima-version instaladores/* \
+            --target "$GITHUB_SHA" \
+            --title "SubSub (última versión)" \
+            --notes "Descarga SubSub-Windows.exe o SubSub-Mac.dmg. Las instrucciones están en la portada del repositorio."

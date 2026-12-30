@@ -1,0 +1,34 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { Api, Progress } from '../shared/types'
+
+const call = async (channel: string, ...args: unknown[]): Promise<any> => {
+  try {
+    return await ipcRenderer.invoke(channel, ...args)
+  } catch (error) {
+    // Electron antepone texto técnico al mensaje original.
+    throw new Error(String((error as Error).message).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, ''))
+  }
+}
+
+const api: Api = {
+  getSettings: () => call('settings:get'),
+  saveSettings: (update) => call('settings:save', update),
+  chooseVideo: () => call('video:choose'),
+  openVideo: (path) => call('video:open', path),
+  pathForFile: (file) => webUtils.getPathForFile(file),
+  process: (video, options) => call('video:process', video, options),
+  translate: (project, to, glossary) => call('project:translate', project, to, glossary),
+  listProjects: () => call('project:list'),
+  loadProject: (id) => call('project:load', id),
+  saveProject: (project) => call('project:save', project),
+  export: (request) => call('project:export', request),
+  cancel: () => call('job:cancel'),
+  showInFolder: (path) => call('shell:show', path),
+  onProgress: (listener) => {
+    const handler = (_e: unknown, progress: Progress) => listener(progress)
+    ipcRenderer.on('progress', handler)
+    return () => ipcRenderer.removeListener('progress', handler)
+  }
+}
+
+contextBridge.exposeInMainWorld('api', api)

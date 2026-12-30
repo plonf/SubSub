@@ -1,0 +1,54 @@
+// Recorre el flujo completo sin ventana. Lo usan las compilaciones automáticas para
+// comprobar el instalador en Windows y Mac: SubSub --self-test=<carpeta>
+import { app } from 'electron'
+import { spawnSync } from 'node:child_process'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { toSrt } from '../shared/srt'
+import { burn, probe } from './ffmpeg'
+import { modelFiles, ensureModel } from './models'
+import { binary } from './paths'
+import { processVideo } from './pipeline'
+
+export async function selfTest(dir: string): Promise<void> {
+  const lines: string[] = []
+  const log = (line: string) => {
+    lines.push(line)
+    console.log(line)
+  }
+  let code = 0
+  try {
+    await mkdir(dir, { recursive: true })
+    const signal = new AbortController().signal
+    let last = ''
+    await ensureModel(signal, (stage) => {
+      if (stage !== last) log((last = stage))
+    })
+
+    // El paquete del modelo trae un audio de muestra en español.
+    const sample = join(modelFiles().encoder, '..', 'test_wavs', 'es.wav')
+    const video = join(dir, 'muestra.mp4')
+    const made = spawnSync(binary('ffmpeg'), ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x334455:s=1280x720:r=30', '-i', sample, '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', video], { encoding: 'utf8' })
+    if (made.status !== 0) throw new Error(`ffmpeg: ${made.stderr || made.error}`)
+
+    const media = await probe(video)
+    const { project } = await processVideo(
+      { videoPath: video, name: 'muestra.mp4', media, existingProjectId: null },
+      { engine: 'local', review: false, translateTo: null, style: 'Clásico', glossary: '' },
+      signal,
+      () => {}
+    )
+    const srt = toSrt(project)
+    log(srt)
+    if (!/país/i.test(srt)) throw new Error('La transcripción no contiene lo esperado.')
+    const out = join(dir, 'muestra-subtitulada.mp4')
+    await burn(project, out, 'original', signal)
+    log(`Video exportado: ${(await stat(out)).size} bytes`)
+    log('AUTOPRUEBA CORRECTA')
+  } catch (error) {
+    code = 1
+    log(`AUTOPRUEBA FALLIDA: ${error instanceof Error ? error.stack : error}`)
+  }
+  await writeFile(join(dir, 'resultado.txt'), lines.join('\n'))
+  app.exit(code)
+}

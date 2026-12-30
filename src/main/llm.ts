@@ -1,0 +1,126 @@
+import Anthropic from '@anthropic-ai/sdk'
+import { net } from 'electron'
+import { wordsChanged } from '../shared/checks'
+import { LOW_CONFIDENCE } from '../shared/segment'
+import type { Cue, Language, LlmModel } from '../shared/types'
+
+const BATCH = 60
+const LANGUAGE_NAME: Record<Language, string> = { es: 'español', en: 'inglés' }
+
+export interface LlmContext {
+  key: string
+  model: LlmModel
+  glossary: string
+  signal?: AbortSignal
+  onProgress?: (value: number) => void
+}
+
+const listSchema = (key: string, fields: string[]) => ({
+  type: 'object' as const,
+  additionalProperties: false,
+  required: [key],
+  properties: {
+    [key]: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: fields,
+        properties: Object.fromEntries(fields.map((f) => [f, { type: 'string' }]))
+      }
+    }
+  }
+})
+
+async function ask<T>(context: LlmContext, system: string, input: unknown, schema: object): Promise<T> {
+  const client = new Anthropic({ apiKey: context.key, fetch: net.fetch as unknown as typeof fetch })
+  // Si el modelo declina una petición, la API la reintenta con otro. Haiku no lo admite.
+  const fallback = context.model === 'claude-haiku-5-5' ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }
+  try {
+    const stream = client.beta.messages.stream(
+      {
+        model: context.model,
+        max_tokens: 32000,
+        system,
+        output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+        messages: [{ role: 'user', content: JSON.stringify(input) }],
+        ...fallback
+      } as any,
+      { signal: context.signal }
+    )
+    const message = await stream.finalMessage()
+    if (message.stop_reason !== 'end_turn') throw new Error(`Claude no completó la respuesta (${message.stop_reason}).`)
+    const text = message.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+    return JSON.parse(text) as T
+  } catch (error) {
+    context.signal?.throwIfAborted()
+    if (error instanceof Anthropic.AuthenticationError) throw new Error('Anthropic rechazó la clave. Revísala en Ajustes.')
+    if (error instanceof Anthropic.RateLimitError) throw new Error('Anthropic limitó las peticiones. Espera un momento y reintenta.')
+    if (error instanceof Anthropic.APIError) throw new Error(`Anthropic respondió ${error.status ?? 'con un error'}: ${error.message.slice(0, 300)}`)
+    throw error
+  }
+}
+
+function batches<T>(items: T[]): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < items.length; i += BATCH) out.push(items.slice(i, i + BATCH))
+  return out
+}
+
+const glossaryNote = (glossary: string) =>
+  glossary.trim() ? `\nNombres y términos que deben escribirse así:\n${glossary.trim()}` : ''
+
+/** Corrige errores de reconocimiento sin mover tiempos ni texto entre líneas. */
+export async function reviewCues(cues: Cue[], context: LlmContext): Promise<Cue[]> {
+  const system = `Corriges la transcripción automática de un video en español o inglés, dividida en líneas de subtítulo.
+Corrige solo errores de reconocimiento, ortografía, tildes, puntuación y mayúsculas, respetando lo que la persona dijo: sin reformular, resumir, traducir ni quitar muletillas.
+Cada línea conserva su "id" y su contenido; no pases palabras de una línea a otra.
+"weak" lista las palabras que el reconocedor entendió con poca seguridad. Decide con el contexto. Si no puedes decidir, deja el texto como está y explica la duda en "note".
+Devuelve en "changes" únicamente las líneas que corrijas o sobre las que tengas dudas. "note" va vacío si no hay duda.${glossaryNote(context.glossary)}`
+
+  const result = new Map(cues.map((c) => [c.id, c]))
+  const groups = batches(cues)
+  for (const [i, group] of groups.entries()) {
+    const input = group.map((c) => ({
+      id: c.id,
+      text: c.text,
+      weak: c.words.filter((w) => w.conf < LOW_CONFIDENCE).map((w) => w.text)
+    }))
+    const answer = await ask<{ changes: { id: string; text: string; note: string }[] }>(
+      context,
+      system,
+      input,
+      listSchema('changes', ['id', 'text', 'note'])
+    )
+    for (const change of answer.changes) {
+      const cue = result.get(change.id)
+      if (!cue || !change.text.trim()) continue
+      const doubts = [...cue.doubts]
+      if (wordsChanged(cue.text, change.text)) doubts.push(`Se corrigió. Antes decía: «${cue.text}»`)
+      if (change.note.trim()) doubts.push(change.note.trim())
+      result.set(cue.id, { ...cue, text: change.text.trim(), doubts })
+    }
+    context.onProgress?.((i + 1) / groups.length)
+  }
+  return cues.map((c) => result.get(c.id)!)
+}
+
+export async function translateCues(cues: Cue[], to: Language, context: LlmContext): Promise<Cue[]> {
+  const system = `Traduces subtítulos al ${LANGUAGE_NAME[to]}.
+Recibes las líneas en orden; una oración puede continuar en la línea siguiente. Tradúcelas de forma natural y breve, para que se lean a tiempo, repartiendo el sentido de modo que cada línea corresponda a lo que se oye en ella.
+Devuelve en "lines" una traducción por cada "id". Si una línea ya está en ${LANGUAGE_NAME[to]}, cópiala.${glossaryNote(context.glossary)}`
+
+  const translations = new Map<string, string>()
+  const groups = batches(cues)
+  for (const [i, group] of groups.entries()) {
+    const answer = await ask<{ lines: { id: string; text: string }[] }>(
+      context,
+      system,
+      group.map((c) => ({ id: c.id, text: c.text })),
+      listSchema('lines', ['id', 'text'])
+    )
+    for (const line of answer.lines) if (line.text.trim()) translations.set(line.id, line.text.trim())
+    context.onProgress?.((i + 1) / groups.length)
+  }
+  return cues.map((c) => ({ ...c, translation: translations.get(c.id) ?? c.translation }))
+}

@@ -1,0 +1,46 @@
+appId: com.plonf.subsub
+productName: SubSub
+copyright: SubSub
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - node_modules/sherpa-onnx-*/**
+extraResources:
+  - from: resources/fonts
+    to: fonts
+npmRebuild: false
+
+win:
+  target:
+    - target: nsis
+      arch: x64
+  extraResources:
+    - from: resources/bin/win32-x64
+      to: bin
+nsis:
+  oneClick: true
+  artifactName: SubSub-Windows.exe
+
+mac:
+  target:
+    - target: dmg
+      arch: arm64
+  category: public.app-category.video
+  # Firma local sin certificado de pago: macOS pedirá confirmar la primera vez.
+  identity: "-"
+  hardenedRuntime: false
+  extraResources:
+    - from: resources/bin/darwin-arm64
+      to: bin
+dmg:
+  artifactName: SubSub-Mac.dmg
+
+linux:
+  target: dir
+  extraResources:
+    - from: resources/bin/linux-x64
+      to: bin
