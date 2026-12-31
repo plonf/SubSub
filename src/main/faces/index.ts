@@ -24,7 +24,8 @@ export async function findFraming(project: Project, signal: AbortSignal, onProgr
   }
   const reply = await new Promise<Extract<FacesReply, { type: 'done' }>>((resolve, reject) => {
     signal.throwIfAborted()
-    const worker = utilityProcess.fork(workerPath, [], { stdio: 'inherit' })
+    // Sin salida de texto: en Mac, escribir en una heredada puede fallar y romper el análisis.
+    const worker = utilityProcess.fork(workerPath, [], { stdio: 'ignore' })
     let settled = false
     const finish = (done: () => void) => {
       if (settled) return

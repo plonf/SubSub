@@ -97,7 +97,9 @@ async function analyze(request: FacesRequest): Promise<Face[][]> {
   const ort = require('onnxruntime-web')
   ort.env.wasm.wasmPaths = pathToFileURL(request.runtime + sep).href
   ort.env.wasm.numThreads = Math.max(1, Math.min(4, availableParallelism() - 1))
-  const session = await ort.InferenceSession.create(readFileSync(request.model))
+  // Sin avisos del motor: no sirven aquí.
+  ort.env.logLevel = 'error'
+  const session = await ort.InferenceSession.create(readFileSync(request.model), { logSeverityLevel: 3 })
 
   // Todo el video cabe en 640×480 sin deformarse; el resto se rellena de negro.
   const scale = Math.min(W / request.width, H / request.height)
