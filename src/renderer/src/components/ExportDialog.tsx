@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Display, ExportKind, Project, Resolution, Span } from '../../../shared/types'
 import type { Run } from '../App'
-import { useEscape } from '../useEscape'
+import { Actions, Dialog, plural } from '../ui'
 import { Success } from './Success'
 
 const KINDS: { value: ExportKind; name: string; help: string }[] = [
@@ -35,7 +35,6 @@ export function ExportDialog({ project, cuts, pending, run, onClose }: Props) {
   const [resolution, setResolution] = useState<Resolution>('original')
   const [cut, setCut] = useState(true)
   const [saved, setSaved] = useState('')
-  useEscape(onClose)
   const files = kinds.length * versions.length
 
   const save = async () => {
@@ -44,9 +43,7 @@ export function ExportDialog({ project, cuts, pending, run, onClose }: Props) {
   }
 
   return (
-    <div className="overlay">
-      <div className="dialog">
-        <h2>Exportar</h2>
+    <Dialog title="Exportar" onClose={onClose}>
         {saved ? (
           <>
             <div className="done" role="status">
@@ -56,16 +53,18 @@ export function ExportDialog({ project, cuts, pending, run, onClose }: Props) {
                 Mostrar en la carpeta
               </button>
             </div>
-            <div className="actions">
-              <button onClick={() => setSaved('')}>Exportar otra cosa</button>
-              <button className="primary" autoFocus onClick={onClose}>
-                Cerrar
-              </button>
-            </div>
+            <Actions
+              main={
+                <button className="primary" autoFocus onClick={onClose}>
+                  Cerrar
+                </button>
+              }
+              cancel={<button onClick={() => setSaved('')}>Exportar otra cosa</button>}
+            />
           </>
         ) : (
           <>
-            {pending > 0 && <p className="warning">Quedan {pending} líneas por revisar. Puedes exportar igualmente.</p>}
+            {pending > 0 && <p className="warning">Quedan {plural(pending, 'línea', 'líneas')} por revisar. Puedes exportar igualmente.</p>}
             <fieldset>
               <legend>Qué exportar (puedes marcar varios)</legend>
               {KINDS.map((k) => (
@@ -102,18 +101,19 @@ export function ExportDialog({ project, cuts, pending, run, onClose }: Props) {
             {cuts.length > 0 && (
               <label className="inline">
                 <input type="checkbox" checked={cut} onChange={(e) => setCut(e.target.checked)} />
-                Aplicar los {cuts.length} recortes
+                Aplicar {plural(cuts.length, 'recorte', 'recortes')}
               </label>
             )}
-            <div className="actions">
-              <button onClick={onClose}>Cerrar</button>
-              <button className="primary" disabled={!files} onClick={() => void save()}>
-                {files > 1 ? `Elegir carpeta (${files} archivos)…` : 'Guardar como…'}
-              </button>
-            </div>
+            <Actions
+              main={
+                <button className="primary" disabled={!files} onClick={() => void save()}>
+                  {files > 1 ? `Elegir carpeta (${files} archivos)…` : 'Guardar como…'}
+                </button>
+              }
+              cancel={<button onClick={onClose}>Cancelar</button>}
+            />
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   )
 }

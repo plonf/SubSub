@@ -75,6 +75,15 @@ export function Timeline({ cues, peaks, duration, time, playing, selected, onSel
     }
   }, [time, zoom, playing])
 
+  // Al cambiar entre claro y oscuro hay que volver a dibujar.
+  const [theme, setTheme] = useState(0)
+  useEffect(() => {
+    const query = matchMedia('(prefers-color-scheme: dark)')
+    const changed = () => setTheme((n) => n + 1)
+    query.addEventListener('change', changed)
+    return () => query.removeEventListener('change', changed)
+  }, [])
+
   // Solo se dibuja la parte visible: un video largo no cabe en un único lienzo.
   useEffect(() => {
     const el = canvas.current!
@@ -83,7 +92,8 @@ export function Timeline({ cues, peaks, duration, time, playing, selected, onSel
     el.height = HEIGHT * ratio
     const g = el.getContext('2d')!
     g.scale(ratio, ratio)
-    g.fillStyle = '#4b5563'
+    const css = getComputedStyle(el)
+    g.fillStyle = css.getPropertyValue('--wave')
     for (let x = 0; x < view.width; x++) {
       const from = Math.floor((view.left + x) / zoom / PEAK_SECONDS)
       const to = Math.max(from + 1, Math.floor((view.left + x + 1) / zoom / PEAK_SECONDS))
@@ -92,15 +102,15 @@ export function Timeline({ cues, peaks, duration, time, playing, selected, onSel
       const h = max * (HEIGHT - 24)
       if (h > 0) g.fillRect(x, (HEIGHT - h) / 2 + 8, 1, h)
     }
-    g.fillStyle = '#9ca3af'
-    g.font = '11px sans-serif'
+    g.fillStyle = css.getPropertyValue('--muted')
+    g.font = `11px ${css.fontFamily}`
     const step = [0.5, 1, 2, 5, 10, 30, 60].find((s) => s * zoom >= 70) ?? 120
     for (let t = Math.floor(view.left / zoom / step) * step; t * zoom < view.left + view.width; t += step) {
       const x = t * zoom - view.left
       g.fillRect(x, 0, 1, 5)
       g.fillText(formatTime(t), x + 3, 11)
     }
-  }, [view, zoom, peaks])
+  }, [view, zoom, peaks, theme])
 
   const startDrag = (event: ReactPointerEvent, cue: Cue, mode: 'move' | 'start' | 'end') => {
     event.stopPropagation()

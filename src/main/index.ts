@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell, Menu, nativeTheme } from 'electron'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -341,14 +341,56 @@ function registerIpc(): void {
   ipcMain.handle('shell:show', (_e, path: string) => shell.showItemInFolder(path))
 }
 
+/** El menú por defecto está en inglés y Ctrl+R recargaría la app, perdiendo el historial de deshacer. */
+function setMenu(): void {
+  if (process.platform !== 'darwin') return Menu.setApplicationMenu(null)
+  // En Mac hace falta para copiar, pegar y salir.
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: 'SubSub',
+        submenu: [
+          { role: 'about', label: 'Acerca de SubSub' },
+          { type: 'separator' },
+          { role: 'hide', label: 'Ocultar SubSub' },
+          { role: 'hideOthers', label: 'Ocultar otros' },
+          { role: 'unhide', label: 'Mostrar todo' },
+          { type: 'separator' },
+          { role: 'quit', label: 'Salir de SubSub' }
+        ]
+      },
+      {
+        label: 'Edición',
+        submenu: [
+          { role: 'undo', label: 'Deshacer' },
+          { role: 'redo', label: 'Rehacer' },
+          { type: 'separator' },
+          { role: 'cut', label: 'Cortar' },
+          { role: 'copy', label: 'Copiar' },
+          { role: 'paste', label: 'Pegar' },
+          { role: 'selectAll', label: 'Seleccionar todo' }
+        ]
+      },
+      {
+        label: 'Ventana',
+        submenu: [
+          { role: 'minimize', label: 'Minimizar' },
+          { role: 'zoom', label: 'Zoom' },
+          { role: 'togglefullscreen', label: 'Pantalla completa' },
+          { role: 'close', label: 'Cerrar ventana' }
+        ]
+      }
+    ])
+  )
+}
+
 function createWindow(): void {
   window = new BrowserWindow({
     width: 1400,
     height: 900,
     minWidth: 1040,
     minHeight: 680,
-    backgroundColor: '#14161a',
-    autoHideMenuBar: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#17181c' : '#f5f5f7',
     title: 'SubSub',
     webPreferences: { preload: join(here, '../preload/index.cjs'), sandbox: true, contextIsolation: true }
   })
@@ -406,6 +448,7 @@ app.whenReady().then(async () => {
   void store.trimCache().catch(() => {})
   handleProtocol(join(here, '../renderer'))
   registerIpc()
+  setMenu()
   createWindow()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
 })

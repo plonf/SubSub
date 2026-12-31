@@ -1,24 +1,13 @@
 // Ventanas de las herramientas del editor.
-import { useState, type ReactNode } from 'react'
+import { Play } from 'lucide-react'
+import { useState } from 'react'
 import { cutLength, DEFAULT_CUTS } from '../../../shared/cuts'
 import { alignScript } from '../../../shared/script'
 import type { Clip, Cue, CutSettings, Project, PublishTexts, Resolution, Span } from '../../../shared/types'
 import type { Run } from '../App'
 import { formatTime, parseTime } from '../time'
-import { useEscape } from '../useEscape'
+import { Actions, Dialog, plural } from '../ui'
 import { Success } from './Success'
-
-function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  useEscape(onClose)
-  return (
-    <div className="overlay">
-      <div className={`dialog ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
-        <h2>{title}</h2>
-        {children}
-      </div>
-    </div>
-  )
-}
 
 const seconds = (s: number) => (s < 90 ? `${s.toFixed(0)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`)
 
@@ -52,13 +41,17 @@ export function CutsDialog({ project, cuts, onChange, onClose }: { project: Proj
         </label>
       </fieldset>
       <p role="status">
-        {cuts.length ? `${cuts.length} recortes: el video queda ${seconds(cutLength(cuts))} más corto.` : 'No hay nada que recortar con estas opciones.'}
+        {cuts.length
+          ? `${plural(cuts.length, 'recorte', 'recortes')}: el video queda ${seconds(cutLength(cuts))} más corto.`
+          : 'No hay nada que recortar con estas opciones.'}
       </p>
-      <div className="actions">
-        <button className="primary" autoFocus onClick={onClose}>
-          Listo
-        </button>
-      </div>
+      <Actions
+        main={
+          <button className="primary" autoFocus onClick={onClose}>
+            Listo
+          </button>
+        }
+      />
     </Dialog>
   )
 }
@@ -73,16 +66,18 @@ export function ScriptDialog({ cues, onApply, onClose }: { cues: Cue[]; onApply:
     onClose()
   }
   return (
-    <Dialog title="Aplicar un guion" onClose={onClose} wide>
+    <Dialog title="Aplicar un guion" onClose={onClose} className="wide">
       <p className="muted">Pega el texto exacto que se dijo. Los subtítulos toman su ortografía y conservan los tiempos. Puedes deshacerlo.</p>
       <textarea aria-label="Guion" rows={12} autoFocus value={script} onChange={(e) => setScript(e.target.value)} />
       {error && <p className="error">{error}</p>}
-      <div className="actions">
-        <button onClick={onClose}>Cancelar</button>
-        <button className="primary" disabled={!script.trim()} onClick={apply}>
-          Aplicar
-        </button>
-      </div>
+      <Actions
+        main={
+          <button className="primary" disabled={!script.trim()} onClick={apply}>
+            Aplicar
+          </button>
+        }
+        cancel={<button onClick={onClose}>Cancelar</button>}
+      />
     </Dialog>
   )
 }
@@ -100,8 +95,16 @@ function Copy({ text }: { text: string }) {
   )
 }
 
-export function PublishDialog({ project, run, onClose }: { project: Project; run: Run; onClose: () => void }) {
-  const [texts, setTexts] = useState<PublishTexts | null>(null)
+interface PublishProps {
+  project: Project
+  run: Run
+  /** Los textos ya pagados se guardan con el proyecto. */
+  onTexts: (texts: PublishTexts) => void
+  onClose: () => void
+}
+
+export function PublishDialog({ project, run, onTexts, onClose }: PublishProps) {
+  const texts = project.publish
   const chapters = texts?.chapters.map((c) => `${c.time} ${c.title}`).join('\n') ?? ''
   const block = (title: string, content: string) => (
     <section className="result">
@@ -112,7 +115,7 @@ export function PublishDialog({ project, run, onClose }: { project: Project; run
     </section>
   )
   return (
-    <Dialog title="Textos para publicar" onClose={onClose} wide>
+    <Dialog title="Textos para publicar" onClose={onClose} className="wide">
       {texts ? (
         <>
           {texts.titles.map((t, i) => (
@@ -125,12 +128,14 @@ export function PublishDialog({ project, run, onClose }: { project: Project; run
       ) : (
         <p className="muted">Claude escribe títulos, descripción, hashtags y capítulos a partir de lo que se dice. Se envía el texto y se cobra en tu cuenta de Anthropic.</p>
       )}
-      <div className="actions">
-        <button onClick={onClose}>Cerrar</button>
-        <button className="primary" onClick={() => void run(() => window.api.publishTexts(project)).then((t) => t && setTexts(t))}>
-          {texts ? 'Escribir otros' : 'Escribir los textos'}
-        </button>
-      </div>
+      <Actions
+        main={
+          <button className="primary" onClick={() => void run(() => window.api.publishTexts(project)).then((t) => t && onTexts(t))}>
+            {texts ? 'Escribir otros' : 'Escribir los textos'}
+          </button>
+        }
+        cancel={<button onClick={onClose}>Cerrar</button>}
+      />
     </Dialog>
   )
 }
@@ -176,7 +181,7 @@ export function ClipsDialog({ project, time, clips, setClips, hasKey, cut, run, 
   }
 
   return (
-    <Dialog title="Sacar clips" onClose={onClose} wide>
+    <Dialog title="Sacar clips" onClose={onClose} className="wide">
       {saved && (
         <div className="done" role="status">
           <Success />
@@ -212,8 +217,8 @@ export function ClipsDialog({ project, time, clips, setClips, hasKey, cut, run, 
                 {clip.reason && ` · ${clip.reason}`}
               </small>
             </div>
-            <button title="Ver en la vista previa" onClick={() => onPlay(clip)}>
-              ▶
+            <button className="icon" title="Ver en la vista previa" aria-label={`Ver ${clip.title}`} onClick={() => onPlay(clip)}>
+              <Play />
             </button>
           </li>
         ))}
@@ -226,12 +231,14 @@ export function ClipsDialog({ project, time, clips, setClips, hasKey, cut, run, 
           <option value="720">Hasta 720p</option>
         </select>
       </label>
-      <div className="actions">
-        <button onClick={onClose}>Cerrar</button>
-        <button className="primary" disabled={!chosen.length} onClick={() => void save()}>
-          Exportar {chosen.length || ''} {chosen.length === 1 ? 'clip' : 'clips'}…
-        </button>
-      </div>
+      <Actions
+        main={
+          <button className="primary" disabled={!chosen.length} onClick={() => void save()}>
+            Exportar {chosen.length || ''} {chosen.length === 1 ? 'clip' : 'clips'}…
+          </button>
+        }
+        cancel={<button onClick={onClose}>Cerrar</button>}
+      />
     </Dialog>
   )
 }

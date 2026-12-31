@@ -1,7 +1,7 @@
-import { useEscape } from '../useEscape'
 import { useState } from 'react'
 import type { LlmModel, PublicSettings, Update } from '../../../shared/types'
 import { corrections, saveCorrections } from '../prefs'
+import { Actions, Dialog } from '../ui'
 
 interface Props {
   settings: PublicSettings
@@ -26,38 +26,55 @@ export function SettingsDialog({ settings, onSaved, onClose, onUpdate }: Props) 
   }
   const [anthropic, setAnthropic] = useState('')
   const [eleven, setEleven] = useState('')
-  const [model, setModel] = useState<LlmModel>(settings.llmModel)
   const [error, setError] = useState('')
-  useEscape(onClose)
 
-  const save = async (update: Parameters<typeof window.api.saveSettings>[0], close: boolean) => {
+  const save = async (update: Parameters<typeof window.api.saveSettings>[0]) => {
     try {
       onSaved(await window.api.saveSettings(update))
-      if (close) onClose()
+      setError('')
+      return true
     } catch (e) {
       setError((e as Error).message)
+      return false
     }
   }
 
-  const keyField = (label: string, help: string, value: string, set: (v: string) => void, saved: boolean, remove: () => void) => (
-    <label className="column">
-      {label}
-      <input type="password" value={value} onChange={(e) => set(e.target.value)} placeholder={saved ? 'Guardada. Escribe otra para cambiarla.' : 'Pega aquí la clave'} />
-      <small>
-        {help}{' '}
-        {saved && (
-          <button type="button" className="link" onClick={remove}>
-            Borrar clave
-          </button>
-        )}
-      </small>
-    </label>
-  )
+  const keyField = (
+    label: string,
+    help: string,
+    value: string,
+    set: (v: string) => void,
+    saved: boolean,
+    field: 'anthropicKey' | 'elevenLabsKey'
+  ) => {
+    const keep = () => void (value && save({ [field]: value }).then((ok) => ok && set('')))
+    return (
+      <div className="column">
+        <label htmlFor={field}>{label}</label>
+        <div className="with-button">
+          <input
+            id={field}
+            type="password"
+            value={value}
+            onChange={(e) => set(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && keep()}
+            placeholder={saved ? 'Guardada. Escribe otra para cambiarla.' : 'Pega aquí la clave'}
+          />
+          {saved && !value ? (
+            <button onClick={() => void save({ [field]: '' })}>Borrar</button>
+          ) : (
+            <button disabled={!value} onClick={keep}>
+              Guardar
+            </button>
+          )}
+        </div>
+        <small>{help}</small>
+      </div>
+    )
+  }
 
   return (
-    <div className="overlay">
-      <div className="dialog">
-        <h2>Ajustes</h2>
+    <Dialog title="Ajustes" onClose={onClose}>
         <p className="muted">La transcripción en tu computadora no necesita ninguna clave.</p>
         {keyField(
           'Clave de Anthropic (Claude)',
@@ -65,15 +82,16 @@ export function SettingsDialog({ settings, onSaved, onClose, onUpdate }: Props) 
           anthropic,
           setAnthropic,
           settings.hasAnthropicKey,
-          () => void save({ anthropicKey: '' }, false)
+          'anthropicKey'
         )}
         <label className="column">
           Modelo para corregir y traducir
-          <select value={model} onChange={(e) => setModel(e.target.value as LlmModel)}>
-            <option value="claude-opus-5-6">Claude Opus 5.6 · mejor calidad (US$4 / 20 por millón de tokens)</option>
-            <option value="claude-sonnet-5-6">Claude Sonnet 5.6 · equilibrado (US$2 / 10)</option>
-            <option value="claude-haiku-5-5">Claude Haiku 5.5 · económico (US$0,10 / 0,50)</option>
+          <select value={settings.llmModel} onChange={(e) => void save({ llmModel: e.target.value as LlmModel })}>
+            <option value="claude-opus-5-6">Opus 5.6 · mejor calidad</option>
+            <option value="claude-sonnet-5-6">Sonnet 5.6 · equilibrado</option>
+            <option value="claude-haiku-5-5">Haiku 5.5 · económico</option>
           </select>
+          <small>Precio por millón de tokens: Opus US$4 / 20, Sonnet US$2 / 10, Haiku US$0,10 / 0,50.</small>
         </label>
         {keyField(
           'Clave de ElevenLabs (opcional)',
@@ -81,7 +99,7 @@ export function SettingsDialog({ settings, onSaved, onClose, onUpdate }: Props) 
           eleven,
           setEleven,
           settings.hasElevenLabsKey,
-          () => void save({ elevenLabsKey: '' }, false)
+          'elevenLabsKey'
         )}
         {learned.length > 0 && (
           <fieldset>
@@ -110,18 +128,13 @@ export function SettingsDialog({ settings, onSaved, onClose, onUpdate }: Props) 
           {status && <small role="status">{status}</small>}
         </div>
         {error && <p className="error">{error}</p>}
-        <div className="actions">
-          <button onClick={onClose}>Cancelar</button>
-          <button
-            className="primary"
-            onClick={() =>
-              void save({ llmModel: model, ...(anthropic ? { anthropicKey: anthropic } : {}), ...(eleven ? { elevenLabsKey: eleven } : {}) }, true)
-            }
-          >
-            Guardar
-          </button>
-        </div>
-      </div>
-    </div>
+        <Actions
+          main={
+            <button className="primary" onClick={onClose}>
+              Listo
+            </button>
+          }
+        />
+    </Dialog>
   )
 }

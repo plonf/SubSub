@@ -1,3 +1,19 @@
+import {
+  ChevronLeft,
+  CircleHelp,
+  Clapperboard,
+  Download,
+  FileText,
+  Languages,
+  Megaphone,
+  Plus,
+  Redo2,
+  Scissors,
+  Search,
+  Settings,
+  Undo2,
+  Wrench
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toAss } from '../../../shared/ass'
 import { allIssues, shownText } from '../../../shared/checks'
@@ -8,6 +24,7 @@ import type { Clip, Correction, Cue, Display, Language, LoadedProject, Project, 
 import type { Run } from '../App'
 import { mergeCues, newId, redistribute, retime, splitCue, splitLong } from '../edit'
 import { remember } from '../prefs'
+import { Actions, ask, Dialog, MAC, MenuButton, MOD, plural } from '../ui'
 import { CueList } from './CueList'
 import { ExportDialog } from './ExportDialog'
 import { Preview } from './Preview'
@@ -123,9 +140,9 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      // Con una ventana abierta, los atajos no deben actuar por detrás.
-      if (document.querySelector('.overlay')) return
+      // Con una ventana o un menú abierto, los atajos no deben actuar por detrás.
       const target = e.target as HTMLElement
+      if (document.querySelector('dialog[open]') || target.closest('[role=menu]')) return
       const typing = target.matches('input:not([type=range]):not([type=checkbox]), textarea, select')
       const letter = e.key.toLowerCase()
       if ((e.ctrlKey || e.metaKey) && letter === 'f') {
@@ -136,7 +153,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         e.preventDefault()
         if (letter === 'y' || e.shiftKey) redo()
         else undo()
-      } else if (e.code === 'Space' && !typing) {
+      } else if (e.code === 'Space' && !typing && !target.matches('button:focus-visible')) {
         e.preventDefault()
         // Si no, el espacio volvería a pulsar el último botón usado.
         target.blur()
@@ -184,7 +201,12 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
 
   const translate = async (to: Language) => {
     const complete = project.translationLanguage === to && project.cues.every((c) => c.translation)
-    if (complete && !confirm('Ya hay una traducción. ¿Reemplazarla? Se pierden los cambios que le hiciste.')) return
+    const yes = await ask({
+      title: `Traducir al ${to === 'en' ? 'inglés' : 'español'}`,
+      detail: `El texto se envía a Claude y se cobra en tu cuenta de Anthropic.${complete ? ' La traducción que ya tienes se reemplaza, con los cambios que le hiciste.' : ''}`,
+      ok: 'Traducir'
+    })
+    if (!yes) return
     const glossary = localStorage.getItem('glossary') ?? ''
     const result = await run(() => window.api.translate(project, to, glossary))
     if (result) {
@@ -194,6 +216,13 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   }
 
   const pause = () => video.current?.pause()
+
+  /** No entra en deshacer: los textos se guardan en todos los pasos para no perderlos. */
+  const setTexts = (publish: Project['publish']) =>
+    setHistory((h) => {
+      const add = (p: Project) => ({ ...p, publish })
+      return { ...h, past: h.past.map(add), present: add(h.present), future: h.future.map(add) }
+    })
 
   const listen = (cue: Cue) => {
     seek(cue.start)
@@ -230,19 +259,30 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault()
-        if (e.dataTransfer.files.length && confirm('¿Cerrar este video y abrir el nuevo? Los cambios ya están guardados.')) {
-          onOpenFiles([...e.dataTransfer.files])
-        }
+        const files = [...e.dataTransfer.files]
+        if (!files.length) return
+        void ask({ title: '¿Cerrar este video y abrir el nuevo?', detail: 'Los cambios ya están guardados.', ok: 'Abrir el nuevo' }).then(
+          (yes) => yes && onOpenFiles(files)
+        )
       }}
     >
       <header>
-        <button onClick={onClose}>← Inicio</button>
-        <strong title={project.videoPath}>{project.name}</strong>
-        <button onClick={undo} disabled={!history.past.length} title="Ctrl + Z">
-          Deshacer
+        <button className="ghost" onClick={onClose}>
+          <ChevronLeft />
+          Inicio
         </button>
-        <button onClick={redo} disabled={!history.future.length} title="Ctrl + Mayús + Z">
-          Rehacer
+        <strong title={project.videoPath}>{project.name}</strong>
+        <button className="icon ghost" onClick={undo} disabled={!history.past.length} aria-label="Deshacer" title={`Deshacer (${MOD}Z)`}>
+          <Undo2 />
+        </button>
+        <button
+          className="icon ghost"
+          onClick={redo}
+          disabled={!history.future.length}
+          aria-label="Rehacer"
+          title={`Rehacer (${MAC ? '⇧⌘Z' : 'Ctrl+Mayús+Z'})`}
+        >
+          <Redo2 />
         </button>
         <span className="grow" />
         <label className="inline">
@@ -257,37 +297,43 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
             </option>
           </select>
         </label>
-        <select
-          value=""
-          aria-label="Traducir"
-          onChange={(e) => (settings.hasAnthropicKey ? void translate(e.target.value as Language) : onSettings())}
-        >
-          <option value="" disabled>
-            Traducir…
-          </option>
-          <option value="en">Al inglés</option>
-          <option value="es">Al español</option>
-        </select>
-        <select
-          value=""
-          aria-label="Herramientas"
-          onChange={(e) => {
-            video.current?.pause()
-            setTool(e.target.value as Tool)
-          }}
-        >
-          <option value="" disabled>
-            Herramientas…
-          </option>
-          <option value="replace">Buscar y reemplazar</option>
-          <option value="cuts">Recortar silencios y muletillas</option>
-          <option value="script">Aplicar un guion</option>
-          <option value="clips">Sacar clips</option>
-          <option value="publish">Textos para publicar</option>
-        </select>
-        <button onClick={onHelp}>Ayuda</button>
-        <button onClick={onSettings}>Ajustes</button>
+        <MenuButton
+          label="Traducir"
+          icon={<Languages />}
+          items={(['en', 'es'] as const).map((to) => ({
+            label: to === 'en' ? 'Al inglés…' : 'Al español…',
+            onSelect: () => (settings.hasAnthropicKey ? void translate(to) : onSettings())
+          }))}
+        />
+        <MenuButton
+          label="Herramientas"
+          icon={<Wrench />}
+          items={(
+            [
+              ['replace', 'Buscar y reemplazar', <Search />, `${MOD}F`],
+              ['cuts', 'Recortar silencios y muletillas', <Scissors />],
+              ['script', 'Aplicar un guion', <FileText />],
+              ['clips', 'Sacar clips', <Clapperboard />],
+              ['publish', 'Textos para publicar', <Megaphone />]
+            ] as const
+          ).map(([name, label, icon, hint]) => ({
+            label,
+            icon,
+            hint,
+            onSelect: () => {
+              video.current?.pause()
+              setTool(name)
+            }
+          }))}
+        />
+        <button className="icon ghost" onClick={onHelp} aria-label="Ayuda" title="Ayuda">
+          <CircleHelp />
+        </button>
+        <button className="icon ghost" onClick={onSettings} aria-label="Ajustes" title="Ajustes">
+          <Settings />
+        </button>
         <button className="primary" onClick={() => setExporting(true)}>
+          <Download />
           Exportar
         </button>
       </header>
@@ -295,14 +341,15 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       <section className="left">
         <div className="summary">
           {doubtful.length ? (
-            <button onClick={nextDoubt}>
-              {doubtful.length} por revisar · ir a la siguiente
+            <button className="pending" onClick={nextDoubt}>
+              {doubtful.length} por revisar · siguiente
             </button>
           ) : (
             <span className="ok">Nada pendiente de revisar</span>
           )}
           <button onClick={addCue} disabled={!!active} title="Agrega una línea en el punto actual del video">
-            + Línea
+            <Plus />
+            Línea
           </button>
         </div>
         {tool === 'replace' && (
@@ -314,7 +361,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
               Recordar para próximos videos
             </label>
             <div className="actions">
-              <span className="grow muted">{find.trim() && `${matches} ${matches === 1 ? 'coincidencia' : 'coincidencias'}`}</span>
+              <span className="grow muted">{find.trim() && plural(matches, 'coincidencia', 'coincidencias')}</span>
               <button onClick={() => setTool(null)}>Cerrar</button>
               <button className="primary" disabled={!matches} onClick={replace_}>
                 Reemplazar todo
@@ -425,13 +472,12 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       {tool === 'script' && <ScriptDialog cues={project.cues} onApply={setCues} onClose={() => setTool(null)} />}
       {tool === 'publish' &&
         (settings.hasAnthropicKey ? (
-          <PublishDialog project={project} run={run} onClose={() => setTool(null)} />
+          <PublishDialog project={project} run={run} onTexts={setTexts} onClose={() => setTool(null)} />
         ) : (
-          <div className="overlay">
-            <div className="dialog">
-              <p>Para escribir los textos agrega tu clave de Anthropic en Ajustes.</p>
-              <div className="actions">
-                <button onClick={() => setTool(null)}>Cerrar</button>
+          <Dialog title="Textos para publicar" onClose={() => setTool(null)}>
+            <p>Para escribir los textos agrega tu clave de Anthropic en Ajustes.</p>
+            <Actions
+              main={
                 <button
                   className="primary"
                   onClick={() => {
@@ -441,9 +487,10 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
                 >
                   Abrir Ajustes
                 </button>
-              </div>
-            </div>
-          </div>
+              }
+              cancel={<button onClick={() => setTool(null)}>Cerrar</button>}
+            />
+          </Dialog>
         ))}
       {tool === 'clips' && (
         <ClipsDialog

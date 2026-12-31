@@ -1,29 +1,30 @@
-import { useEscape } from '../useEscape'
+import { Download, Film, Languages, ListChecks, Palette } from 'lucide-react'
 import { useState } from 'react'
+import { Actions, Dialog, MOD } from '../ui'
 
 const STEPS = [
   {
-    icon: '🎬',
-    title: 'Sube tu video',
+    icon: Film,
+    title: 'Elige tu video',
     text: 'Arrástralo a la ventana o haz clic en el recuadro; si eliges varios, se procesan en cola. El original no se toca.'
   },
   {
-    icon: '🗣️',
+    icon: Languages,
     title: 'Di qué idioma se habla',
     text: 'Elige Español, Inglés o los dos mezclados. Con un solo idioma hay menos errores. Pulsa Subtitular y espera: la primera vez se descarga el modelo de voz.'
   },
   {
-    icon: '🔎',
+    icon: ListChecks,
     title: 'Revisa lo dudoso',
     text: 'Las líneas con la etiqueta "Revisar" son las que conviene escuchar. Haz clic en una, corrige el texto o pulsa "Está bien".'
   },
   {
-    icon: '🎨',
+    icon: Palette,
     title: 'Dale tu estilo',
     text: 'A la derecha eliges un estilo ya hecho o cambias letra, tamaño, colores, posición y animación. Lo que ves es lo que se exporta.'
   },
   {
-    icon: '📦',
+    icon: Download,
     title: 'Exporta',
     text: 'Con "Exportar" guardas el video ya subtitulado, o los subtítulos como SRT, VTT o texto con tiempos.'
   }
@@ -57,7 +58,7 @@ const FEATURES: [string, [string, string][]][] = [
   [
     'Herramientas',
     [
-      ['Buscar y reemplazar', 'Corrige una palabra en todo el video (Ctrl + F). Puede recordarla para otros.'],
+      ['Buscar y reemplazar', `Corrige una palabra en todo el video (${MOD}F). Puede recordarla para otros.`],
       ['Recortar', 'Quita pausas largas y muletillas. La vista previa las salta.'],
       ['Aplicar un guion', 'Pega lo que se dijo y los subtítulos toman ese texto.'],
       ['Sacar clips', 'Exporta tramos sueltos; con tu clave, Claude propone los mejores.'],
@@ -77,7 +78,7 @@ const FEATURES: [string, [string, string][]][] = [
     [
       ['Barra espaciadora', 'Reproducir o pausar.'],
       ['Enter', 'Pasa a la línea siguiente; con Mayús escribe un salto de línea.'],
-      ['Ctrl + Z / Ctrl + Mayús + Z', 'Deshacer y rehacer (⌘ en Mac).']
+      [`${MOD}Z / ${MOD}Mayús+Z`, 'Deshacer y rehacer.']
     ]
   ]
 ]
@@ -85,13 +86,11 @@ const FEATURES: [string, [string, string][]][] = [
 export function Help({ firstTime, onClose }: { firstTime: boolean; onClose: () => void }) {
   const [step, setStep] = useState(0)
   const [all, setAll] = useState(false)
-  useEscape(onClose)
   const current = STEPS[step]
   const last = step === STEPS.length - 1
 
   return (
-    <div className="overlay">
-      <div className="dialog help" role="dialog" aria-modal="true" aria-label="Ayuda">
+    <Dialog title="Ayuda" onClose={onClose} className="help" hideTitle>
         {all ? (
           <>
             <h2>Todas las funciones</h2>
@@ -108,19 +107,21 @@ export function Help({ firstTime, onClose }: { firstTime: boolean; onClose: () =
                 </dl>
               </section>
             ))}
-            <div className="actions">
-              <button onClick={() => setAll(false)}>Ver la guía</button>
-              <button className="primary" onClick={onClose}>
-                Cerrar
-              </button>
-            </div>
+            <Actions
+              main={
+                <button className="primary" onClick={onClose}>
+                  Cerrar
+                </button>
+              }
+              cancel={<button onClick={() => setAll(false)}>Ver la guía</button>}
+            />
           </>
         ) : (
           <>
             <p className="muted">{firstTime ? 'Bienvenido a SubSub' : 'Cómo usar SubSub'}</p>
             <div className="step" key={step}>
               <span className="step-icon" aria-hidden>
-                {current.icon}
+                <current.icon />
               </span>
               <h2>
                 {step + 1}. {current.title}
@@ -135,15 +136,16 @@ export function Help({ firstTime, onClose }: { firstTime: boolean; onClose: () =
             <button className="link" onClick={() => setAll(true)}>
               Ver todas las funciones
             </button>
-            <div className="actions">
-              {step > 0 ? <button onClick={() => setStep(step - 1)}>Anterior</button> : <button onClick={onClose}>Saltar</button>}
-              <button className="primary" autoFocus onClick={() => (last ? onClose() : setStep(step + 1))}>
-                {last ? 'Empezar' : 'Siguiente'}
-              </button>
-            </div>
+            <Actions
+              main={
+                <button className="primary" autoFocus onClick={() => (last ? onClose() : setStep(step + 1))}>
+                  {last ? 'Empezar' : 'Siguiente'}
+                </button>
+              }
+              cancel={step > 0 ? <button onClick={() => setStep(step - 1)}>Anterior</button> : <button onClick={onClose}>Saltar</button>}
+            />
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   )
 }

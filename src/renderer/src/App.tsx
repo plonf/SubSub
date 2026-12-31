@@ -1,3 +1,4 @@
+import { CircleCheck, Info, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { LoadedProject, Progress, PublicSettings, Update } from '../../shared/types'
 import { Editor } from './components/Editor'
@@ -5,16 +6,27 @@ import { Help } from './components/Help'
 import { Home } from './components/Home'
 import { SettingsDialog } from './components/SettingsDialog'
 import { Success } from './components/Success'
+import { Actions, Asker, Dialog, plural } from './ui'
 
 /** `label` añade una línea al aviso de progreso, por ejemplo qué video de la cola va. */
 export type Run = <T>(work: (label: (text: string) => void) => Promise<T>) => Promise<T | undefined>
+
+interface Notice {
+  kind: 'error' | 'success' | 'info'
+  lines: string[]
+  /** Había una ventana abierta: un aviso detrás de ella no se podría ver. */
+  modal: boolean
+}
+
+const notice = (lines: string[], kind: Notice['kind']): Notice | null =>
+  lines.length ? { kind, lines, modal: !!document.querySelector('dialog[open]:not(.progress)') } : null
 
 export function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null)
   const [loaded, setLoaded] = useState<LoadedProject | null>(null)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<Progress | null>(null)
-  const [messages, setMessages] = useState<string[]>([])
+  const [message, setMessage] = useState<Notice | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [help, setHelp] = useState<'first' | 'asked' | null>(() => (localStorage.getItem('tutorialSeen') ? null : 'first'))
   const [ready, setReady] = useState('')
@@ -56,13 +68,13 @@ export function App() {
   const run: Run = async (work) => {
     setBusy(true)
     setProgress(null)
-    setMessages([])
+    setMessage(null)
     setLabel('')
     try {
       return await work(setLabel)
     } catch (error) {
-      const message = (error as Error).message
-      if (message !== 'CANCELADO') setMessages([message])
+      const text = (error as Error).message
+      if (text !== 'CANCELADO') setMessage(notice([text], 'error'))
       return undefined
     } finally {
       setBusy(false)
@@ -70,11 +82,13 @@ export function App() {
     }
   }
 
+  const notify = (lines: string[], kind: Notice['kind'] = 'info') => setMessage(notice(lines, kind))
+
   const open = async (id: string, warnings: string[] = [], fresh = false) => {
     const project = await run(() => window.api.loadProject(id))
     if (project) setLoaded(project)
-    if (project && fresh) setReady(`¡Subtítulos listos! ${project.project.cues.length} líneas.`)
-    if (warnings.length) setMessages(warnings)
+    if (project && fresh) setReady(`¡Subtítulos listos! ${plural(project.project.cues.length, 'línea', 'líneas')}.`)
+    if (warnings.length) notify(warnings)
   }
 
   if (!settings) return null
@@ -89,7 +103,7 @@ export function App() {
           onClose={() => setLoaded(null)}
           onSettings={() => setShowSettings(true)}
           onHelp={() => setHelp('asked')}
-          notify={setMessages}
+          notify={notify}
           onOpenFiles={(files) => {
             setLoaded(null)
             setIncoming(files)
@@ -102,15 +116,25 @@ export function App() {
           open={open}
           onSettings={() => setShowSettings(true)}
           onHelp={() => setHelp('asked')}
-          notify={setMessages}
+          notify={notify}
           incoming={incoming}
           onIncoming={() => setIncoming([])}
         />
       )}
 
-      {showSettings && <SettingsDialog settings={settings} onSaved={setSettings} onUpdate={setUpdate} onClose={() => setShowSettings(false)} />}
+      {showSettings && (
+        <SettingsDialog
+          settings={settings}
+          onSaved={setSettings}
+          onUpdate={(found) => {
+            setUpdate(found)
+            if (loaded) notify([`Hay una versión nueva (${found.version}). Vuelve a Inicio para instalarla.`])
+          }}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
 
-      {update && !busy && (
+      {update && !busy && !loaded && (
         <div className="update" role="status">
           <span>Hay una versión nueva de SubSub ({update.version}).</span>
           <button className="primary" onClick={() => void run(() => window.api.installUpdate())}>
@@ -129,31 +153,49 @@ export function App() {
         </div>
       )}
 
-      {messages.length > 0 && !busy && (
-        <div className="toast" role="alert">
-          <div>
-            {messages.map((m) => (
-              <p key={m}>{m}</p>
+      {message &&
+        !busy &&
+        (message.modal ? (
+          <Dialog title={message.kind === 'error' ? 'No se pudo completar' : 'Aviso'} onClose={() => setMessage(null)}>
+            {message.lines.map((line) => (
+              <p key={line}>{line}</p>
             ))}
+            <Actions
+              main={
+                <button className="primary" autoFocus onClick={() => setMessage(null)}>
+                  Entendido
+                </button>
+              }
+            />
+          </Dialog>
+        ) : (
+          <div className={`toast ${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>
+            {message.kind === 'error' ? <TriangleAlert /> : message.kind === 'success' ? <CircleCheck /> : <Info />}
+            <div>
+              {message.lines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+            </div>
+            <button className="icon ghost" aria-label="Cerrar" onClick={() => setMessage(null)}>
+              <X />
+            </button>
           </div>
-          <button onClick={() => setMessages([])}>Cerrar</button>
-        </div>
-      )}
+        ))}
+
+      <Asker />
 
       {busy && (
-        <div className="overlay">
-          <div className="dialog progress">
-            {label && <strong>{label}</strong>}
-            <p>{progress?.stage ?? 'Un momento…'}</p>
-            <progress value={progress?.value ?? undefined} max={1} />
-            {progress?.value != null && (
-              <span>
-                {Math.round(progress.value * 100)} %{remaining && ` · ${remaining}`}
-              </span>
-            )}
-            <button onClick={() => void window.api.cancel()}>Cancelar</button>
-          </div>
-        </div>
+        <Dialog title="Trabajando" onClose={() => {}} className="progress" locked hideTitle>
+          {label && <strong>{label}</strong>}
+          <p role="status">{progress?.stage ?? 'Un momento…'}</p>
+          <progress value={progress?.value ?? undefined} max={1} />
+          {progress?.value != null && (
+            <span className="muted">
+              {Math.round(progress.value * 100)} %{remaining && ` · ${remaining}`}
+            </span>
+          )}
+          <button onClick={() => void window.api.cancel()}>Cancelar</button>
+        </Dialog>
       )}
     </>
   )

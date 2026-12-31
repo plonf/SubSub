@@ -1,3 +1,4 @@
+import { Check, X } from 'lucide-react'
 import { useState } from 'react'
 import { FONTS, PRESETS } from '../../../shared/styles'
 import type { Animation, Display, Position, SubtitleStyle, Transition } from '../../../shared/types'
@@ -32,6 +33,23 @@ export function StylePanel(props: Props) {
   const keep = (next: typeof mine) => {
     setMine(next)
     saveMyStyles(next)
+  }
+
+  const current = JSON.stringify(style)
+  /** El estilo en uso se marca, para saber de cuál se parte. */
+  const sample = (p: { name: string; style: SubtitleStyle }) => {
+    const on = JSON.stringify(p.style) === current
+    return (
+      <button aria-pressed={on} onClick={() => onChange({ ...p.style })}>
+        <span className="sample-box">
+          <StyleSample style={p.style} />
+        </span>
+        <small>
+          {on && <Check />}
+          {p.name}
+        </small>
+      </button>
+    )
   }
 
   const save = () => {
@@ -69,19 +87,13 @@ export function StylePanel(props: Props) {
       <h2>Estilo</h2>
       <div className="presets">
         {PRESETS.map((p) => (
-          <button key={p.name} onClick={() => onChange({ ...p.style })}>
-            <StyleSample style={p.style} />
-            <small>{p.name}</small>
-          </button>
+          <div key={p.name}>{sample(p)}</div>
         ))}
         {mine.map((p) => (
           <div key={p.name} className="mine">
-            <button onClick={() => onChange({ ...p.style })}>
-              <StyleSample style={p.style} />
-              <small>{p.name}</small>
-            </button>
-            <button aria-label={`Borrar ${p.name}`} title="Borrar este estilo" onClick={() => keep(mine.filter((s) => s !== p))}>
-              ✕
+            {sample(p)}
+            <button className="remove" aria-label={`Borrar ${p.name}`} title="Borrar este estilo" onClick={() => keep(mine.filter((s) => s !== p))}>
+              <X />
             </button>
           </div>
         ))}

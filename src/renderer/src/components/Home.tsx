@@ -1,9 +1,11 @@
+import { CircleHelp, Film, Settings, Trash2, Upload } from 'lucide-react'
 import { useEffect, useState, type DragEvent } from 'react'
 import type { Engine, Language, OpenedVideo, ProjectSummary, PublicSettings, SpokenLanguage, TranscribeOptions } from '../../../shared/types'
 import type { Run } from '../App'
 import logo from '../assets/logo.png'
 import { allStyles, corrections } from '../prefs'
-import { formatTime } from '../time'
+import { formatDate, formatTime } from '../time'
+import { ask, plural } from '../ui'
 
 interface Props {
   settings: PublicSettings
@@ -11,7 +13,7 @@ interface Props {
   open: (id: string, warnings?: string[], fresh?: boolean) => Promise<void>
   onSettings: () => void
   onHelp: () => void
-  notify: (messages: string[]) => void
+  notify: (messages: string[], kind?: 'success' | 'info') => void
   /** Videos soltados sobre el editor, que hay que abrir aquí. */
   incoming: File[]
   onIncoming: () => void
@@ -52,7 +54,8 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
   useEffect(() => setReview(settings.hasAnthropicKey), [settings.hasAnthropicKey])
 
   const remove = async (project: ProjectSummary) => {
-    if (!confirm(`¿Eliminar los subtítulos de «${project.name}»? El video no se borra.`)) return
+    const yes = await ask({ title: `¿Eliminar los subtítulos de «${project.name}»?`, detail: 'El video no se borra.', ok: 'Eliminar' })
+    if (!yes) return
     await window.api.deleteProject(project.id)
     setProjects(await window.api.listProjects())
   }
@@ -89,9 +92,13 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
     return { engine, language, review, translateTo: translateTo || null, style: chosen.style, glossary, corrections: corrections() }
   }
 
+  const replaceExisting = async () =>
+    !video!.existingProjectId ||
+    (await ask({ title: 'Este video ya tiene subtítulos', detail: 'Se reemplazan por los nuevos.', ok: 'Reemplazar' }))
+
   const start = async () => {
     if (!video) return
-    if (video.existingProjectId && !confirm('Este video ya tiene subtítulos. ¿Reemplazarlos?')) return
+    if (!(await replaceExisting())) return
     const result = await run(() => window.api.process(video, options()))
     if (result) await open(result.project.id, result.warnings, true)
   }
@@ -119,12 +126,12 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
     })
     setVideos([])
     setProjects(await window.api.listProjects())
-    if (report) notify(report)
+    if (report) notify(report, report.length > 1 ? 'info' : 'success')
   }
 
   const importFile = async () => {
     if (!video) return
-    if (video.existingProjectId && !confirm('Este video ya tiene subtítulos. ¿Reemplazarlos?')) return
+    if (!(await replaceExisting())) return
     const chosen = styles.find((s) => s.name === style) ?? styles[0]
     const result = await run(() => window.api.importSubtitles(video, chosen.style))
     if (result) await open(result.project.id, result.warnings)
@@ -142,17 +149,24 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
     >
       <header>
         <h1>
-          <img src={logo} alt="" width={44} height={44} />
+          <img src={logo} alt="" width={32} height={32} />
           SubSub
         </h1>
         <span className="grow" />
-        <button onClick={onHelp}>Ayuda</button>
-        <button onClick={onSettings}>Ajustes</button>
+        <button className="ghost" onClick={onHelp}>
+          <CircleHelp />
+          Ayuda
+        </button>
+        <button className="ghost" onClick={onSettings}>
+          <Settings />
+          Ajustes
+        </button>
       </header>
 
       {!video ? (
         <>
           <button className={`dropzone ${dragging ? 'dragging' : ''}`} onClick={() => void choose(() => window.api.chooseVideos())}>
+            <Upload className="big" />
             <strong>Arrastra un video aquí</strong>
             <span>o haz clic para elegirlo. Puedes elegir varios.</span>
           </button>
@@ -162,19 +176,21 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
               {projects.map((p) => (
                 <div key={p.id}>
                   <button className="open" onClick={() => void open(p.id)} title={p.videoPath}>
-                    {p.thumbnail ? <img src={p.thumbnail} alt="" /> : <span className="no-thumb">🎬</span>}
+                    {p.thumbnail ? <img src={p.thumbnail} alt="" /> : <span className="no-thumb">
+                      <Film />
+                    </span>}
                     <span className="info">
                       <span>{p.name}</span>
                       <small>
-                        {formatTime(p.duration).replace(/\.\d+$/, '')} · {p.lines} líneas
+                        {formatTime(p.duration).replace(/\.\d+$/, '')} · {plural(p.lines, 'línea', 'líneas')}
                         {p.pending > 0 && <em> · {p.pending} por revisar</em>}
                         {p.missing && <em> · el video se movió</em>}
                       </small>
                     </span>
-                    <time>{new Date(p.updatedAt).toLocaleDateString('es')}</time>
+                    <time>{formatDate(p.updatedAt)}</time>
                   </button>
-                  <button aria-label={`Eliminar ${p.name}`} title="Eliminar sus subtítulos" onClick={() => void remove(p)}>
-                    ✕
+                  <button className="icon ghost" aria-label={`Eliminar ${p.name}`} title="Eliminar sus subtítulos" onClick={() => void remove(p)}>
+                    <Trash2 />
                   </button>
                 </div>
               ))}

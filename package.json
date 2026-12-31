@@ -34,6 +34,7 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "jassub": "^2.5.42",
+    "lucide-react": "^1.97.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "~5.9",

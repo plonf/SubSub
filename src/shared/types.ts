@@ -88,6 +88,8 @@ export interface Project {
   /** Palabras que siempre se resaltan, separadas por comas. */
   keywords?: string
   cuts?: CutSettings
+  /** Textos para publicar ya escritos: se pagan una sola vez. */
+  publish?: PublishTexts
 }
 
 /** Qué se quita del video al exportar. */

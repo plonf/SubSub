@@ -1,4 +1,5 @@
 import JASSUB from 'jassub'
+import { Pause, Play } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { FONTS } from '../../../shared/styles'
 import type { MediaInfo, SubtitleStyle } from '../../../shared/types'
@@ -123,8 +124,8 @@ export function Preview(props: Props) {
         )}
       </div>
       <div className="transport">
-        <button onClick={onToggle} aria-label={playing ? 'Pausar' : 'Reproducir'}>
-          {playing ? '❚❚' : '▶'}
+        <button className="icon" onClick={onToggle} aria-label={playing ? 'Pausar' : 'Reproducir'} title={`${playing ? 'Pausar' : 'Reproducir'} (espacio)`}>
+          {playing ? <Pause /> : <Play />}
         </button>
         <input type="range" min={0} max={duration} step={0.01} value={time} onChange={(e) => onSeek(Number(e.target.value))} aria-label="Posición" />
         <span>

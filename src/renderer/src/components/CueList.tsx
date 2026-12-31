@@ -1,3 +1,4 @@
+import { Check, Play } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { shownText } from '../../../shared/checks'
 import { learnable } from '../../../shared/replace'
@@ -109,7 +110,7 @@ export function CueList(props: Props) {
                 </span>
               )}
               {found.length > 0 && <span className="badge">Revisar</span>}
-              {cue.confirmed && <span className="ok">✓</span>}
+              {cue.confirmed && <Check className="ok" aria-label="Confirmada" />}
             </div>
 
             {open ? (
@@ -187,7 +188,7 @@ export function CueList(props: Props) {
                     </button>
                   )}
                   <button onClick={() => props.onListen(cue)} title="Reproduce solo esta línea">
-                    ▶ Oír
+                    <Play /> Oír
                   </button>
                   <button onClick={() => props.onStart(cue)} title="Empieza en el punto actual del video">
                     Inicio aquí

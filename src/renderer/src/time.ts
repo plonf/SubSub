@@ -13,3 +13,14 @@ export function parseTime(text: string): number | null {
   if (!parts.length || parts.length > 3 || parts.some((p) => !/^\d+(\.\d+)?$/.test(p))) return null
   return parts.reduce((total, part) => total * 60 + Number(part), 0)
 }
+
+/** «Hoy», «Ayer» o el día y el mes. */
+export function formatDate(value: string | number): string {
+  const date = new Date(value)
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const ago = Math.round((day(new Date()) - day(date)) / 86_400_000)
+  if (ago === 0) return 'Hoy'
+  if (ago === 1) return 'Ayer'
+  const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+  return date.toLocaleDateString('es', { day: 'numeric', month: 'short', year })
+}
