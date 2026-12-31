@@ -6,10 +6,10 @@ import { DEFAULT_STYLE, PRESETS } from '../shared/styles'
 import type { Language, OpenedVideo, ProcessResult, Progress, Project, TranscribeOptions, Word } from '../shared/types'
 import * as ffmpeg from './ffmpeg'
 import { reviewCues, translateCues, type LlmContext } from './llm'
-import { ensureModel } from './models'
+import { ensureModels } from './models'
 import { secrets } from './settings'
 import { projectId, savePeaks, saveProject } from './store'
-import { transcribeElevenLabs } from './transcribe/elevenlabs'
+import { glossaryTerms, transcribeElevenLabs } from './transcribe/elevenlabs'
 import { transcribeLocal } from './transcribe/local'
 
 export type Report = (progress: Progress) => void
@@ -31,7 +31,7 @@ export async function processVideo(
   const work = await mkdtemp(join(tmpdir(), 'subsub-'))
   let words: Word[]
   try {
-    if (options.engine === 'local') await ensureModel(signal, (stage, value) => report({ stage, value }))
+    if (options.engine === 'local') await ensureModels(options.language, signal, (stage, value) => report({ stage, value }))
 
     report({ stage: 'Extrayendo el audio', value: null })
     const raw = join(work, 'audio.f32')
@@ -41,12 +41,14 @@ export async function processVideo(
 
     if (options.engine === 'local') {
       report({ stage: 'Transcribiendo en tu computadora', value: 0 })
-      words = await transcribeLocal(raw, signal, (value) => report({ stage: 'Transcribiendo en tu computadora', value }))
+      words = await transcribeLocal(raw, options.language, glossaryTerms(options.glossary), signal, (value) =>
+        report({ stage: 'Transcribiendo en tu computadora', value })
+      )
     } else {
       report({ stage: 'Transcribiendo con ElevenLabs', value: null })
       const flac = join(work, 'audio.flac')
       await ffmpeg.encodeFlac(videoPath, flac, signal)
-      words = await transcribeElevenLabs(flac, settings.elevenLabsKey!, options.glossary, signal)
+      words = await transcribeElevenLabs(flac, settings.elevenLabsKey!, options.glossary, signal, options.language)
     }
   } finally {
     await rm(work, { recursive: true, force: true })
@@ -64,7 +66,8 @@ export async function processVideo(
     cues: buildCues(words, maxCharsPerLine(media.width, media.height, style.fontSize)),
     style,
     display: 'original',
-    translationLanguage: null
+    translationLanguage: null,
+    language: options.language
   }
 
   // La transcripción ya está hecha: un fallo de aquí en adelante avisa pero no la descarta.
@@ -75,6 +78,7 @@ export async function processVideo(
       key: settings.anthropicKey!,
       model: settings.llmModel,
       glossary: options.glossary,
+      language: options.language,
       signal,
       onProgress: (value) => report({ stage, value })
     }

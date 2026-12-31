@@ -1,6 +1,6 @@
 import { useEffect, useState, type DragEvent } from 'react'
 import { PRESETS } from '../../../shared/styles'
-import type { Engine, Language, OpenedVideo, ProjectSummary, PublicSettings } from '../../../shared/types'
+import type { Engine, Language, OpenedVideo, ProjectSummary, PublicSettings, SpokenLanguage } from '../../../shared/types'
 import type { Run } from '../App'
 import logo from '../assets/logo.png'
 import { formatTime } from '../time'
@@ -8,15 +8,30 @@ import { formatTime } from '../time'
 interface Props {
   settings: PublicSettings
   run: Run
-  open: (id: string, warnings?: string[]) => Promise<void>
+  open: (id: string, warnings?: string[], fresh?: boolean) => Promise<void>
   onSettings: () => void
+  onHelp: () => void
 }
 
-export function Home({ settings, run, open, onSettings }: Props) {
+const LANGUAGES: { value: SpokenLanguage; name: string; help: string }[] = [
+  { value: 'es', name: 'Español', help: 'Corrige las palabras en inglés que se cuelen.' },
+  { value: 'en', name: 'Inglés', help: 'Usa un modelo que solo entiende inglés.' },
+  { value: 'mixed', name: 'Los dos mezclados', help: 'Para quien alterna entre español e inglés.' }
+]
+
+/** Cuánto falta por descargar para transcribir en ese idioma. */
+function downloadSize(language: SpokenLanguage, ready: SpokenLanguage[]): string {
+  if (ready.includes(language)) return ''
+  if (language === 'es') return ready.includes('mixed') ? '430 MB' : '920 MB'
+  return language === 'en' ? '480 MB' : '490 MB'
+}
+
+export function Home({ settings, run, open, onSettings, onHelp }: Props) {
   const [video, setVideo] = useState<OpenedVideo | null>(null)
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [dragging, setDragging] = useState(false)
   const [engine, setEngine] = useState<Engine>('local')
+  const [language, setLanguage] = useState<SpokenLanguage>(() => (localStorage.getItem('language') as SpokenLanguage | null) ?? 'es')
   const [review, setReview] = useState(settings.hasAnthropicKey)
   const [translateTo, setTranslateTo] = useState<Language | ''>('')
   const [style, setStyle] = useState(() => localStorage.getItem('style') ?? PRESETS[0].name)
@@ -43,10 +58,11 @@ export function Home({ settings, run, open, onSettings }: Props) {
     if (video.existingProjectId && !confirm('Este video ya tiene subtítulos. ¿Reemplazarlos?')) return
     localStorage.setItem('glossary', glossary)
     localStorage.setItem('style', style)
+    localStorage.setItem('language', language)
     const result = await run(() =>
-      window.api.process(video, { engine, review, translateTo: translateTo || null, style, glossary })
+      window.api.process(video, { engine, language, review, translateTo: translateTo || null, style, glossary })
     )
-    if (result) await open(result.project.id, result.warnings)
+    if (result) await open(result.project.id, result.warnings, true)
   }
 
   return (
@@ -64,6 +80,8 @@ export function Home({ settings, run, open, onSettings }: Props) {
           <img src={logo} alt="" width={44} height={44} />
           SubSub
         </h1>
+        <span className="grow" />
+        <button onClick={onHelp}>Ayuda</button>
         <button onClick={onSettings}>Ajustes</button>
       </header>
 
@@ -93,13 +111,28 @@ export function Home({ settings, run, open, onSettings }: Props) {
           </p>
 
           <fieldset>
+            <legend>Idioma que se habla en el video</legend>
+            {LANGUAGES.map((l) => (
+              <label key={l.value}>
+                <input type="radio" name="language" checked={language === l.value} onChange={() => setLanguage(l.value)} />
+                <span>
+                  {l.name}
+                  <small>{l.help}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+
+          <fieldset>
             <legend>Transcripción</legend>
             <label>
               <input type="radio" checked={engine === 'local'} onChange={() => setEngine('local')} />
               <span>
                 En mi computadora
                 <small>
-                  Gratis y privado.{!settings.modelDownloaded && ' La primera vez descarga el modelo de voz (unos 490 MB).'}
+                  Gratis y privado.
+                  {downloadSize(language, settings.readyLanguages) &&
+                    ` La primera vez descarga el modelo de voz (unos ${downloadSize(language, settings.readyLanguages)}).`}
                 </small>
               </span>
             </label>

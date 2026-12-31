@@ -62,12 +62,22 @@ export function groupWords(words: Word[], maxChars: number): Word[][] {
   return groups
 }
 
+const clean = (text: string) => text.replace(/^[¿¡"«“(]+|[.,;:!?"»”)…]+$/g, '')
+
 export function confidenceDoubts(words: Word[]): string[] {
-  const weak = words
-    .filter((w) => w.conf < LOW_CONFIDENCE)
-    .map((w) => w.text.replace(/^[¿¡"«“(]+|[.,;:!?"»”)…]+$/g, ''))
+  const doubts = words
+    .filter((w) => w.replaced)
+    .map((w) => `Sonaba a inglés: se cambió «${w.replaced}» por «${clean(w.text)}»`)
+  // Las palabras cambiadas ya quedan explicadas arriba.
+  const unsure = words
+    .filter((w) => w.conf < LOW_CONFIDENCE && w.replaced === undefined && !w.alternative)
+    .map((w) => clean(w.text))
     .filter(Boolean)
-  return weak.length ? [`No se entendió con seguridad: «${weak.join('», «')}»`] : []
+  if (unsure.length) doubts.push(`No se entendió con seguridad: «${unsure.join('», «')}»`)
+  for (const w of words) {
+    if (w.alternative) doubts.push(`«${clean(w.text)}» también se pudo entender como «${w.alternative}»`)
+  }
+  return doubts
 }
 
 export function buildCues(words: Word[], maxChars: number): Cue[] {

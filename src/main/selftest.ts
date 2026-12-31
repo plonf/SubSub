@@ -6,7 +6,7 @@ import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { toSrt } from '../shared/srt'
 import { burn, probe } from './ffmpeg'
-import { modelFiles, ensureModel } from './models'
+import { ensureModels, modelPaths } from './models'
 import { binary } from './paths'
 import { processVideo } from './pipeline'
 
@@ -21,12 +21,12 @@ export async function selfTest(dir: string): Promise<void> {
     await mkdir(dir, { recursive: true })
     const signal = new AbortController().signal
     let last = ''
-    await ensureModel(signal, (stage) => {
+    await ensureModels('es', signal, (stage) => {
       if (stage !== last) log((last = stage))
     })
 
     // El paquete del modelo trae un audio de muestra en español.
-    const sample = join(modelFiles().encoder, '..', 'test_wavs', 'es.wav')
+    const sample = join(modelPaths('es').general!.encoder, '..', 'test_wavs', 'es.wav')
     const video = join(dir, 'muestra.mp4')
     const made = spawnSync(binary('ffmpeg'), ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x334455:s=1280x720:r=30', '-i', sample, '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', video], { encoding: 'utf8' })
     if (made.status !== 0) throw new Error(`ffmpeg: ${made.stderr || made.error}`)
@@ -34,7 +34,7 @@ export async function selfTest(dir: string): Promise<void> {
     const media = await probe(video)
     const { project } = await processVideo(
       { videoPath: video, name: 'muestra.mp4', media, existingProjectId: null },
-      { engine: 'local', review: false, translateTo: null, style: 'Clásico', glossary: '' },
+      { engine: 'local', language: 'es', review: false, translateTo: null, style: 'Clásico', glossary: '' },
       signal,
       () => {}
     )

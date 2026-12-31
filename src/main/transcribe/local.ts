@@ -1,8 +1,8 @@
 import { utilityProcess } from 'electron'
 import { createRequire } from 'node:module'
 import { dirname, delimiter } from 'node:path'
-import type { Word } from '../../shared/types'
-import { modelFiles } from '../models'
+import type { SpokenLanguage, Word } from '../../shared/types'
+import { modelPaths } from '../models'
 import workerPath from './worker?modulePath'
 import type { WorkerReply } from './worker'
 
@@ -17,7 +17,13 @@ function libraryEnv(): Record<string, string> {
   return { [name]: [dir, process.env[name]].filter(Boolean).join(delimiter) }
 }
 
-export function transcribeLocal(audio: string, signal: AbortSignal, onProgress: (value: number) => void): Promise<Word[]> {
+export function transcribeLocal(
+  audio: string,
+  language: SpokenLanguage,
+  keep: string[],
+  signal: AbortSignal,
+  onProgress: (value: number) => void
+): Promise<Word[]> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
     const worker = utilityProcess.fork(workerPath, [], { env: { ...process.env, ...libraryEnv() } as Record<string, string>, stdio: 'inherit' })
@@ -37,6 +43,6 @@ export function transcribeLocal(audio: string, signal: AbortSignal, onProgress: 
       else finish(() => reject(new Error(reply.message)))
     })
     worker.on('exit', (code) => finish(() => reject(new Error(`El reconocedor se cerró de forma inesperada (${code}).`))))
-    worker.postMessage({ audio, model: modelFiles() })
+    worker.postMessage({ audio, model: modelPaths(language), keep })
   })
 }

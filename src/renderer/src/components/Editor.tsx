@@ -17,6 +17,7 @@ interface Props {
   run: Run
   onClose: () => void
   onSettings: () => void
+  onHelp: () => void
 }
 
 interface History {
@@ -27,7 +28,7 @@ interface History {
   group: string
 }
 
-export function Editor({ loaded, settings, run, onClose, onSettings }: Props) {
+export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: Props) {
   const [history, setHistory] = useState<History>({ past: [], present: loaded.project, future: [], group: '' })
   const project = history.present
   const { duration } = project.media
@@ -146,10 +147,10 @@ export function Editor({ loaded, settings, run, onClose, onSettings }: Props) {
       <header>
         <button onClick={onClose}>← Inicio</button>
         <strong title={project.videoPath}>{project.name}</strong>
-        <button onClick={undo} disabled={!history.past.length}>
+        <button onClick={undo} disabled={!history.past.length} title="Ctrl + Z">
           Deshacer
         </button>
-        <button onClick={redo} disabled={!history.future.length}>
+        <button onClick={redo} disabled={!history.future.length} title="Ctrl + Mayús + Z">
           Rehacer
         </button>
         <span className="grow" />
@@ -176,6 +177,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings }: Props) {
           <option value="en">Al inglés</option>
           <option value="es">Al español</option>
         </select>
+        <button onClick={onHelp}>Ayuda</button>
         <button onClick={onSettings}>Ajustes</button>
         <button className="primary" onClick={() => setExporting(true)}>
           Exportar

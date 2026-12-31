@@ -31,3 +31,27 @@ export function toVtt(project: Project): string {
     .join('\n')
   return `WEBVTT\n\n${cues}`
 }
+
+const clock = (seconds: number) => stamp(seconds, '.').slice(0, -2)
+const oneLine = (cue: Cue, project: Project) => {
+  const { display } = project
+  const flat = (t: string) => t.replace(/\s*\n\s*/g, ' ').trim()
+  if (display === 'bilingual' && cue.translation) return `${flat(cue.text)} / ${flat(cue.translation)}`
+  return flat(display === 'translation' ? cue.translation || cue.text : cue.text)
+}
+
+/** Una línea por subtítulo, con el momento en que empieza y termina. */
+export function toTimedText(project: Project): string {
+  return usable(project)
+    .map((c) => `[${clock(c.start)} - ${clock(c.end)}] ${oneLine(c, project)}\n`)
+    .join('')
+}
+
+/** El texto corrido, con un párrafo nuevo en las pausas largas. */
+export function toPlainText(project: Project): string {
+  const cues = usable(project)
+  return cues
+    .map((c, i) => `${i ? (c.start - cues[i - 1].end > 1.5 ? '\n\n' : ' ') : ''}${oneLine(c, project)}`)
+    .join('')
+    .concat('\n')
+}

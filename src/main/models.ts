@@ -5,42 +5,97 @@ import { createWriteStream } from 'node:fs'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { once } from 'node:events'
+import type { SpokenLanguage } from '../shared/types'
 import { modelsDir } from './paths'
 
 const BASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models'
-const PARAKEET = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'
-const ARCHIVE = {
-  url: `${BASE}/${PARAKEET}.tar.bz2`,
-  sha256: '45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d',
-  size: 488140948
+
+interface Download {
+  url: string
+  sha256: string
+  size: number
 }
-const VAD = {
+
+interface Model extends Download {
+  name: string
+  files: string[]
+}
+
+const archive = (name: string, sha256: string, size: number, files: string[]): Model => ({
+  name,
+  url: `${BASE}/${name}.tar.bz2`,
+  sha256,
+  size,
+  files
+})
+
+const TRANSDUCER = ['encoder.int8.onnx', 'encoder.int8.weights', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt']
+
+/** general: varios idiomas; spanish e english: solo entienden ese idioma. */
+const MODELS = {
+  general: archive(
+    'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8',
+    '45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d',
+    488140948,
+    TRANSDUCER
+  ),
+  spanish: archive('sherpa-onnx-nemo-fast-conformer-ctc-es-1424', '33e5aeb6387684e6484b889e8f165ab86094c78a159d4719e2e48109ebc4fbc9', 430895387, ['model.onnx', 'tokens.txt']),
+  english: archive('sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8', '32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775', 482423982, TRANSDUCER)
+}
+
+const NEEDED: Record<SpokenLanguage, (keyof typeof MODELS)[]> = {
+  es: ['general', 'spanish'],
+  en: ['english'],
+  mixed: ['general']
+}
+
+const VAD: Download = {
   url: `${BASE}/silero_vad.onnx`,
   sha256: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6',
   size: 643854
 }
 
-export function modelFiles() {
-  const dir = join(modelsDir(), PARAKEET)
+export interface ModelPaths {
+  vad: string
+  general?: { encoder: string; decoder: string; joiner: string; tokens: string }
+  spanish?: { model: string; tokens: string }
+  english?: { encoder: string; decoder: string; joiner: string; tokens: string }
+}
+
+const vadPath = () => join(modelsDir(), 'silero_vad.onnx')
+const filesOf = (model: Model) => model.files.map((file) => join(modelsDir(), model.name, file))
+
+export function modelPaths(language: SpokenLanguage): ModelPaths {
+  const at = (key: keyof typeof MODELS, file: string) => join(modelsDir(), MODELS[key].name, file)
+  const transducer = (key: 'general' | 'english') => ({
+    encoder: at(key, 'encoder.int8.onnx'),
+    decoder: at(key, 'decoder.int8.onnx'),
+    joiner: at(key, 'joiner.int8.onnx'),
+    tokens: at(key, 'tokens.txt')
+  })
+  const needs = NEEDED[language]
   return {
-    vad: join(modelsDir(), 'silero_vad.onnx'),
-    encoder: join(dir, 'encoder.int8.onnx'),
-    weights: join(dir, 'encoder.int8.weights'),
-    decoder: join(dir, 'decoder.int8.onnx'),
-    joiner: join(dir, 'joiner.int8.onnx'),
-    tokens: join(dir, 'tokens.txt')
+    vad: vadPath(),
+    general: needs.includes('general') ? transducer('general') : undefined,
+    spanish: needs.includes('spanish') ? { model: at('spanish', 'model.onnx'), tokens: at('spanish', 'tokens.txt') } : undefined,
+    english: needs.includes('english') ? transducer('english') : undefined
   }
 }
 
 const exists = (path: string) => stat(path).then(() => true, () => false)
 
-export async function modelReady(): Promise<boolean> {
-  const files = await Promise.all(Object.values(modelFiles()).map(exists))
-  return files.every(Boolean)
+const allExist = async (paths: string[]) => (await Promise.all(paths.map(exists))).every(Boolean)
+
+export async function readyLanguages(): Promise<SpokenLanguage[]> {
+  const ready: SpokenLanguage[] = []
+  for (const language of ['es', 'en', 'mixed'] as const) {
+    if (await allExist([vadPath(), ...NEEDED[language].flatMap((key) => filesOf(MODELS[key]))])) ready.push(language)
+  }
+  return ready
 }
 
 async function download(
-  item: { url: string; sha256: string; size: number },
+  item: Download,
   to: string,
   signal: AbortSignal | undefined,
   onProgress: (value: number) => void
@@ -80,33 +135,36 @@ function untar(archive: string, into: string, signal?: AbortSignal): Promise<voi
   })
 }
 
-/** Descarga el modelo de voz la primera vez (unos 490 MB). */
-export async function ensureModel(
-  signal: AbortSignal | undefined,
-  onProgress: (stage: string, value: number | null) => void
-): Promise<void> {
-  if (await modelReady()) return
+async function install(model: Model, signal: AbortSignal | undefined, onProgress: (stage: string, value: number | null) => void) {
   const root = modelsDir()
-  await mkdir(root, { recursive: true })
-  const files = modelFiles()
-
-  if (!(await exists(files.vad))) {
-    await download(VAD, `${files.vad}.parcial`, signal, () => {})
-    await rename(`${files.vad}.parcial`, files.vad)
-  }
-
-  const archive = join(root, 'modelo.tar.bz2')
+  const packed = join(root, 'modelo.tar.bz2')
   const staging = join(root, 'descomprimiendo')
   try {
-    await download(ARCHIVE, archive, signal, (v) => onProgress('Descargando el modelo de voz (solo la primera vez)', v))
+    await download(model, packed, signal, (v) => onProgress('Descargando el modelo de voz (solo la primera vez)', v))
     onProgress('Descomprimiendo el modelo de voz', null)
     await rm(staging, { recursive: true, force: true })
     await mkdir(staging)
-    await untar(archive, staging, signal)
-    await rm(join(root, PARAKEET), { recursive: true, force: true })
-    await rename(join(staging, PARAKEET), join(root, PARAKEET))
+    await untar(packed, staging, signal)
+    await rm(join(root, model.name), { recursive: true, force: true })
+    await rename(join(staging, model.name), join(root, model.name))
   } finally {
-    await rm(archive, { force: true })
+    await rm(packed, { force: true })
     await rm(staging, { recursive: true, force: true })
+  }
+}
+
+/** Descarga, la primera vez, los modelos de voz que pide el idioma (unos 430 a 920 MB). */
+export async function ensureModels(
+  language: SpokenLanguage,
+  signal: AbortSignal | undefined,
+  onProgress: (stage: string, value: number | null) => void
+): Promise<void> {
+  await mkdir(modelsDir(), { recursive: true })
+  if (!(await exists(vadPath()))) {
+    await download(VAD, `${vadPath()}.parcial`, signal, () => {})
+    await rename(`${vadPath()}.parcial`, vadPath())
+  }
+  for (const key of NEEDED[language]) {
+    if (!(await allExist(filesOf(MODELS[key])))) await install(MODELS[key], signal, onProgress)
   }
 }

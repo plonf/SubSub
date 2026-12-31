@@ -4,6 +4,10 @@ export interface Word {
   end: number
   /** Confianza del reconocimiento, de 0 a 1. */
   conf: number
+  /** Palabra puesta por el motor de español; guarda lo que había antes (o '' si sigue a otra). */
+  replaced?: string
+  /** Otra forma de entenderlo, según el segundo motor. */
+  alternative?: string
 }
 
 export interface Cue {
@@ -48,6 +52,8 @@ export interface SubtitleStyle {
 
 export type Display = 'original' | 'translation' | 'bilingual'
 export type Language = 'es' | 'en'
+/** Idioma hablado en el video; 'mixed' si se mezclan español e inglés. */
+export type SpokenLanguage = Language | 'mixed'
 
 export interface MediaInfo {
   duration: number
@@ -69,12 +75,15 @@ export interface Project {
   style: SubtitleStyle
   display: Display
   translationLanguage: Language | null
+  /** Idioma hablado que se indicó al transcribir. */
+  language?: SpokenLanguage
 }
 
 export type Engine = 'local' | 'elevenlabs'
 
 export interface TranscribeOptions {
   engine: Engine
+  language: SpokenLanguage
   review: boolean
   translateTo: Language | null
   /** Nombre del estilo inicial: decide también el largo de las líneas. */
@@ -89,7 +98,8 @@ export interface PublicSettings {
   hasElevenLabsKey: boolean
   hasAnthropicKey: boolean
   llmModel: LlmModel
-  modelDownloaded: boolean
+  /** Idiomas cuyos modelos de voz ya están descargados. */
+  readyLanguages: SpokenLanguage[]
 }
 
 export interface SettingsUpdate {
@@ -132,7 +142,8 @@ export interface LoadedProject {
   peaks: number[]
 }
 
-export type ExportKind = 'video' | 'srt' | 'vtt' | 'ass'
+/** txt: texto con tiempos; plain: solo el texto. */
+export type ExportKind = 'video' | 'srt' | 'vtt' | 'ass' | 'txt' | 'plain'
 export type Resolution = 'original' | '1080' | '720'
 
 export interface ExportRequest {

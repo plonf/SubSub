@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { assColor, assTime, toAss } from '../src/shared/ass'
 import { allIssues, wordsChanged } from '../src/shared/checks'
 import { buildCues, maxCharsPerLine, wrapText } from '../src/shared/segment'
-import { toSrt, toVtt } from '../src/shared/srt'
+import { toPlainText, toTimedText, toSrt, toVtt } from '../src/shared/srt'
 import { DEFAULT_STYLE } from '../src/shared/styles'
 import type { Project, Word } from '../src/shared/types'
 import { tokensToWords } from '../src/shared/words'
@@ -115,5 +115,18 @@ describe('fondo', () => {
     const style = { ...DEFAULT_STYLE, box: true, boxColor: '#102030', boxOpacity: 1, outlineWidth: 8 }
     const line = toAss(project({ style })).split('\n').find((l) => l.startsWith('Style:'))!.split(',')
     expect([line[6], line[15], line[16], line[17]]).toEqual(['&H00302010', '4', '0', '8'])
+  })
+})
+
+describe('texto', () => {
+  const cues = [
+    { id: 'a', start: 1.25, end: 2.5, text: 'Hola.', words: [], doubts: [] },
+    { id: 'b', start: 5, end: 6, text: 'Otra\nvez.', words: [], doubts: [] }
+  ]
+  it('exporta con tiempos, una línea por subtítulo', () => {
+    expect(toTimedText(project({ cues }))).toBe('[00:00:01.2 - 00:00:02.5] Hola.\n[00:00:05.0 - 00:00:06.0] Otra vez.\n')
+  })
+  it('exporta solo el texto, con párrafos en las pausas', () => {
+    expect(toPlainText(project({ cues }))).toBe('Hola.\n\nOtra vez.\n')
   })
 })

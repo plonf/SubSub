@@ -1,0 +1,122 @@
+import { useState } from 'react'
+
+const STEPS = [
+  {
+    icon: '🎬',
+    title: 'Sube tu video',
+    text: 'Arrástralo a la ventana o haz clic en el recuadro. El original no se toca: al exportar se crea un archivo nuevo.'
+  },
+  {
+    icon: '🗣️',
+    title: 'Di qué idioma se habla',
+    text: 'Elige Español, Inglés o los dos mezclados. Con un solo idioma hay menos errores. Pulsa Subtitular y espera: la primera vez se descarga el modelo de voz.'
+  },
+  {
+    icon: '🔎',
+    title: 'Revisa lo dudoso',
+    text: 'Las líneas con la etiqueta "Revisar" son las que conviene escuchar. Haz clic en una, corrige el texto o pulsa "Está bien".'
+  },
+  {
+    icon: '🎨',
+    title: 'Dale tu estilo',
+    text: 'A la derecha eliges un estilo ya hecho o cambias letra, tamaño, colores, posición y animación. Lo que ves es lo que se exporta.'
+  },
+  {
+    icon: '📦',
+    title: 'Exporta',
+    text: 'Con "Exportar" guardas el video ya subtitulado, o los subtítulos como SRT, VTT o texto con tiempos.'
+  }
+]
+
+const FEATURES: [string, [string, string][]][] = [
+  [
+    'Texto y tiempos',
+    [
+      ['Editar', 'Haz clic en una línea y escribe. Se guarda solo.'],
+      ['Mover en el tiempo', 'Arrastra el bloque en la línea de tiempo, o sus bordes para alargarlo y acortarlo.'],
+      ['Inicio aquí / Fin aquí', 'Ajusta la línea al punto en que está el video.'],
+      ['Dividir / Unir', 'Divide donde tengas el cursor del texto, o une con la línea siguiente.'],
+      ['+ Línea', 'Agrega un subtítulo en un hueco.'],
+      ['Deshacer / Rehacer', 'Vuelve atrás sin miedo.']
+    ]
+  ],
+  [
+    'Traducción',
+    [
+      ['Traducir', 'Necesita tu clave de Anthropic (en Ajustes) y se paga por uso.'],
+      ['Mostrar', 'Original, traducción o las dos a la vez (bilingüe).']
+    ]
+  ],
+  [
+    'Teclado',
+    [
+      ['Barra espaciadora', 'Reproducir o pausar.'],
+      ['Ctrl + Z / Ctrl + Mayús + Z', 'Deshacer y rehacer (⌘ en Mac).']
+    ]
+  ]
+]
+
+export function Help({ firstTime, onClose }: { firstTime: boolean; onClose: () => void }) {
+  const [step, setStep] = useState(0)
+  const [all, setAll] = useState(false)
+  const current = STEPS[step]
+  const last = step === STEPS.length - 1
+
+  return (
+    <div className="overlay" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <div className="dialog help" role="dialog" aria-modal="true" aria-label="Ayuda">
+        {all ? (
+          <>
+            <h2>Todas las funciones</h2>
+            {FEATURES.map(([group, items]) => (
+              <section key={group}>
+                <h3>{group}</h3>
+                <dl>
+                  {items.map(([name, what]) => (
+                    <div key={name}>
+                      <dt>{name}</dt>
+                      <dd>{what}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+            <div className="actions">
+              <button onClick={() => setAll(false)}>Ver la guía</button>
+              <button className="primary" onClick={onClose}>
+                Cerrar
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="muted">{firstTime ? 'Bienvenido a SubSub' : 'Cómo usar SubSub'}</p>
+            <div className="step" key={step}>
+              <span className="step-icon" aria-hidden>
+                {current.icon}
+              </span>
+              <h2>
+                {step + 1}. {current.title}
+              </h2>
+              <p>{current.text}</p>
+            </div>
+            <div className="dots">
+              {STEPS.map((s, i) => (
+                <button key={s.title} className={i === step ? 'on' : ''} aria-label={`Paso ${i + 1}`} onClick={() => setStep(i)} />
+              ))}
+            </div>
+            <button className="link" onClick={() => setAll(true)}>
+              Ver todas las funciones
+            </button>
+            <div className="actions">
+              {step > 0 ? <button onClick={() => setStep(step - 1)}>Anterior</button> : <button onClick={onClose}>Saltar</button>}
+              <button className="primary" autoFocus onClick={() => (last ? onClose() : setStep(step + 1))}>
+                {last ? 'Empezar' : 'Siguiente'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

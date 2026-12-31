@@ -2,8 +2,10 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { availableParallelism } from 'node:os'
+import { fixSpanish } from '../../shared/language'
 import { tokensToWords } from '../../shared/words'
 import type { Word } from '../../shared/types'
+import type { ModelPaths } from '../models'
 
 const require = createRequire(import.meta.url)
 const RATE = 16000
@@ -14,7 +16,9 @@ const PAD = 0.15
 
 export interface WorkerRequest {
   audio: string
-  model: { vad: string; encoder: string; decoder: string; joiner: string; tokens: string }
+  model: ModelPaths
+  /** Términos que la persona pidió escribir así. */
+  keep: string[]
 }
 
 export type WorkerReply =
@@ -62,20 +66,41 @@ function mergeRanges(ranges: [number, number][]): [number, number][] {
   return merged
 }
 
-function transcribe({ audio, model }: WorkerRequest): Word[] {
+function createRecognizer(sherpa: any, config: object) {
+  return new sherpa.OfflineRecognizer({
+    featConfig: { sampleRate: RATE, featureDim: 80 },
+    modelConfig: { ...config, numThreads: Math.max(1, Math.min(8, availableParallelism() - 1)), provider: 'cpu' }
+  })
+}
+
+function recognize(recognizer: any, samples: Float32Array, offset: number): Word[] {
+  const stream = recognizer.createStream()
+  stream.acceptWaveform({ sampleRate: RATE, samples })
+  recognizer.decode(stream)
+  const result = recognizer.getResult(stream)
+  const tokens = (result.tokens as string[]).map((text, t) => ({
+    text,
+    start: result.timestamps[t],
+    duration: result.durations?.[t] ?? 0.08,
+    logprob: result.ys_log_probs?.[t] ?? null
+  }))
+  return tokensToWords(tokens, offset)
+}
+
+function transcribe({ audio, model, keep }: WorkerRequest): Word[] {
   const sherpa = require('sherpa-onnx-node')
   const data = readFileSync(audio)
   const samples = new Float32Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength - (data.byteLength % 4)))
-  const recognizer = new sherpa.OfflineRecognizer({
-    featConfig: { sampleRate: RATE, featureDim: 80 },
-    modelConfig: {
-      transducer: { encoder: model.encoder, decoder: model.decoder, joiner: model.joiner },
-      tokens: model.tokens,
-      numThreads: Math.max(1, Math.min(8, availableParallelism() - 1)),
-      provider: 'cpu',
-      modelType: 'nemo_transducer'
-    }
+
+  const main = (model.general ?? model.english)!
+  const recognizer = createRecognizer(sherpa, {
+    transducer: { encoder: main.encoder, decoder: main.decoder, joiner: main.joiner },
+    tokens: main.tokens,
+    modelType: 'nemo_transducer'
   })
+  const spanish = model.spanish
+    ? createRecognizer(sherpa, { nemoCtc: { model: model.spanish.model }, tokens: model.spanish.tokens })
+    : null
 
   const ranges = mergeRanges(speechRanges(sherpa, samples, model.vad))
   const words: Word[] = []
@@ -85,17 +110,9 @@ function transcribe({ audio, model }: WorkerRequest): Word[] {
     const after = i + 1 < ranges.length ? (end + ranges[i + 1][0]) / 2 : samples.length / RATE
     const from = Math.max(before, start - PAD)
     const to = Math.min(after, end + PAD)
-    const stream = recognizer.createStream()
-    stream.acceptWaveform({ sampleRate: RATE, samples: samples.slice(Math.floor(from * RATE), Math.ceil(to * RATE)) })
-    recognizer.decode(stream)
-    const result = recognizer.getResult(stream)
-    const tokens = (result.tokens as string[]).map((text, t) => ({
-      text,
-      start: result.timestamps[t],
-      duration: result.durations?.[t] ?? 0.08,
-      logprob: result.ys_log_probs?.[t] ?? null
-    }))
-    words.push(...tokensToWords(tokens, from))
+    const chunk = samples.slice(Math.floor(from * RATE), Math.ceil(to * RATE))
+    const heard = recognize(recognizer, chunk, from)
+    words.push(...(spanish ? fixSpanish(heard, recognize(spanish, chunk, from), keep) : heard))
     send({ type: 'progress', value: (i + 1) / ranges.length })
   })
   return words

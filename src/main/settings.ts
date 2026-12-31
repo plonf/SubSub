@@ -2,7 +2,7 @@ import { app, safeStorage } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LlmModel, PublicSettings, SettingsUpdate } from '../shared/types'
-import { modelReady } from './models'
+import { readyLanguages } from './models'
 
 interface Stored {
   elevenLabsKey?: string
@@ -50,7 +50,7 @@ export async function publicSettings(): Promise<PublicSettings> {
     hasElevenLabsKey: !!s.elevenLabsKey,
     hasAnthropicKey: !!s.anthropicKey,
     llmModel: s.llmModel,
-    modelDownloaded: await modelReady()
+    readyLanguages: await readyLanguages()
   }
 }
 

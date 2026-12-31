@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { net } from 'electron'
 import { wordsChanged } from '../shared/checks'
 import { LOW_CONFIDENCE } from '../shared/segment'
-import type { Cue, Language, LlmModel } from '../shared/types'
+import type { Cue, Language, LlmModel, SpokenLanguage } from '../shared/types'
 
 const BATCH = 60
 const LANGUAGE_NAME: Record<Language, string> = { es: 'español', en: 'inglés' }
@@ -11,6 +11,7 @@ export interface LlmContext {
   key: string
   model: LlmModel
   glossary: string
+  language?: SpokenLanguage
   signal?: AbortSignal
   onProgress?: (value: number) => void
 }
@@ -67,6 +68,11 @@ function batches<T>(items: T[]): T[][] {
   return out
 }
 
+const spokenNote = (language?: SpokenLanguage) =>
+  language === 'es' || language === 'en'
+    ? `\nEl video está en ${LANGUAGE_NAME[language]}: una palabra suelta en otro idioma suele ser un error del reconocedor, salvo que sea un nombre o un término que se use así.`
+    : ''
+
 const glossaryNote = (glossary: string) =>
   glossary.trim() ? `\nNombres y términos que deben escribirse así:\n${glossary.trim()}` : ''
 
@@ -76,7 +82,7 @@ export async function reviewCues(cues: Cue[], context: LlmContext): Promise<Cue[
 Corrige solo errores de reconocimiento, ortografía, tildes, puntuación y mayúsculas, respetando lo que la persona dijo: sin reformular, resumir, traducir ni quitar muletillas.
 Cada línea conserva su "id" y su contenido; no pases palabras de una línea a otra.
 "weak" lista las palabras que el reconocedor entendió con poca seguridad. Decide con el contexto. Si no puedes decidir, deja el texto como está y explica la duda en "note".
-Devuelve en "changes" únicamente las líneas que corrijas o sobre las que tengas dudas. "note" va vacío si no hay duda.${glossaryNote(context.glossary)}`
+Devuelve en "changes" únicamente las líneas que corrijas o sobre las que tengas dudas. "note" va vacío si no hay duda.${spokenNote(context.language)}${glossaryNote(context.glossary)}`
 
   const result = new Map(cues.map((c) => [c.id, c]))
   const groups = batches(cues)

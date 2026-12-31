@@ -1,15 +1,24 @@
 import { net } from 'electron'
 import { readFile } from 'node:fs/promises'
-import type { Word } from '../../shared/types'
+import type { SpokenLanguage, Word } from '../../shared/types'
+
+export const glossaryTerms = (glossary: string) => glossary.split(/[,\n]/).map((t) => t.trim()).filter(Boolean)
 
 /** Transcripción con ElevenLabs Scribe. Envía el audio (no el video) al servicio. */
-export async function transcribeElevenLabs(flac: string, key: string, glossary: string, signal: AbortSignal): Promise<Word[]> {
+export async function transcribeElevenLabs(
+  flac: string,
+  key: string,
+  glossary: string,
+  signal: AbortSignal,
+  language: SpokenLanguage = 'mixed'
+): Promise<Word[]> {
   const form = new FormData()
   form.append('model_id', 'scribe_v2')
   form.append('timestamps_granularity', 'word')
   form.append('tag_audio_events', 'false')
+  if (language !== 'mixed') form.append('language_code', language)
   form.append('file', new Blob([await readFile(flac)], { type: 'audio/flac' }), 'audio.flac')
-  for (const term of glossary.split(/[,\n]/).map((t) => t.trim()).filter((t) => t && t.length < 50).slice(0, 100)) {
+  for (const term of glossaryTerms(glossary).filter((t) => t.length < 50).slice(0, 100)) {
     form.append('keyterms', term)
   }
 

@@ -17,14 +17,18 @@ Esos avisos aparecen porque la app no tiene un certificado de pago.
 
 ## Usar
 
+La primera vez se abre una guía corta; puedes volver a verla con **Ayuda**.
+
 1. Arrastra un video a la ventana.
-2. Elige cómo transcribir y el estilo inicial, y pulsa **Subtitular**.
+2. Indica el idioma que se habla (**Español**, **Inglés** o mezclado), elige el estilo y pulsa **Subtitular**.
 3. Revisa las líneas marcadas con **Revisar**. Corrige el texto o pulsa **Está bien**.
 4. Ajusta fuente, tamaño, colores, posición y transición en el panel derecho.
 5. En la línea de tiempo puedes arrastrar cada subtítulo o sus bordes.
-6. Pulsa **Exportar**: video MP4 con los subtítulos grabados, o archivo SRT, VTT o ASS.
+6. Pulsa **Exportar**: video MP4 con los subtítulos grabados, subtítulos SRT, VTT o ASS, o texto
+   con o sin tiempos.
 
-La primera transcripción en tu computadora descarga el modelo de voz (unos 490 MB).
+La primera transcripción en cada idioma descarga su modelo de voz: unos 920 MB para español,
+480 MB para inglés y 490 MB para mezclado (español y mezclado comparten parte).
 Los proyectos se guardan solos y aparecen en **Recientes**.
 
 ## Claves opcionales (de pago por uso)
@@ -72,5 +76,5 @@ Cada cambio en `main` compila los instaladores, los prueba y los publica
 
 FFmpeg (GPL), libass vía [JASSUB](https://github.com/ThaUnknown/jassub),
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0),
-NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0), Silero VAD (MIT) y las fuentes Poppins, Montserrat,
+NVIDIA Parakeet TDT 0.6B v2 y v3 y FastConformer en español (CC-BY-4.0), Silero VAD (MIT) y las fuentes Poppins, Montserrat,
 Lato, Anton y Bebas Neue (SIL OFL, licencias en `resources/fonts`).

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { LoadedProject, Progress, PublicSettings } from '../../shared/types'
 import { Editor } from './components/Editor'
+import { Help } from './components/Help'
 import { Home } from './components/Home'
 import { SettingsDialog } from './components/SettingsDialog'
+import { Success } from './components/Success'
 
 export type Run = <T>(work: () => Promise<T>) => Promise<T | undefined>
 
@@ -13,6 +15,18 @@ export function App() {
   const [progress, setProgress] = useState<Progress | null>(null)
   const [messages, setMessages] = useState<string[]>([])
   const [showSettings, setShowSettings] = useState(false)
+  const [help, setHelp] = useState<'first' | 'asked' | null>(() => (localStorage.getItem('tutorialSeen') ? null : 'first'))
+  const [ready, setReady] = useState('')
+
+  const closeHelp = () => {
+    localStorage.setItem('tutorialSeen', '1')
+    setHelp(null)
+  }
+  useEffect(() => {
+    if (!ready) return
+    const timer = setTimeout(() => setReady(''), 3500)
+    return () => clearTimeout(timer)
+  }, [ready])
 
   useEffect(() => {
     void window.api.getSettings().then(setSettings)
@@ -36,9 +50,10 @@ export function App() {
     }
   }
 
-  const open = async (id: string, warnings: string[] = []) => {
+  const open = async (id: string, warnings: string[] = [], fresh = false) => {
     const project = await run(() => window.api.loadProject(id))
     if (project) setLoaded(project)
+    if (project && fresh) setReady(`¡Subtítulos listos! ${project.project.cues.length} líneas.`)
     if (warnings.length) setMessages(warnings)
   }
 
@@ -53,12 +68,22 @@ export function App() {
           run={run}
           onClose={() => setLoaded(null)}
           onSettings={() => setShowSettings(true)}
+          onHelp={() => setHelp('asked')}
         />
       ) : (
-        <Home settings={settings} run={run} open={open} onSettings={() => setShowSettings(true)} />
+        <Home settings={settings} run={run} open={open} onSettings={() => setShowSettings(true)} onHelp={() => setHelp('asked')} />
       )}
 
       {showSettings && <SettingsDialog settings={settings} onSaved={setSettings} onClose={() => setShowSettings(false)} />}
+
+      {help && <Help firstTime={help === 'first'} onClose={closeHelp} />}
+
+      {ready && !busy && (
+        <div className="ready" role="status" onClick={() => setReady('')}>
+          <Success />
+          <strong>{ready}</strong>
+        </div>
+      )}
 
       {messages.length > 0 && !busy && (
         <div className="toast" role="alert">
