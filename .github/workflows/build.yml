@@ -50,7 +50,9 @@ jobs:
       - run: npm run ffmpeg
       - run: npm run typecheck
       - run: npm test
+      # PowerShell partiría en dos el argumento de la versión.
       - run: npm run ${{ matrix.script }} -- -c.extraMetadata.version=${{ env.APP_VERSION }}
+        shell: bash
       - run: node scripts/manifest.mjs dist ${{ env.APP_VERSION }}
 
       - name: Probar la app empaquetada (Windows)

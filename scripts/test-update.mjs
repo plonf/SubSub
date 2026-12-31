@@ -3,7 +3,7 @@
 // node scripts/test-update.mjs <carpeta actual> <carpeta nueva> <versión nueva>
 import { extractFile, uncache } from '@electron/asar'
 import { execFileSync, spawn } from 'node:child_process'
-import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -11,7 +11,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 const [current, next, version] = [resolve(process.argv[2]), resolve(process.argv[3]), process.argv[4]]
 const windows = process.platform === 'win32'
-const work = mkdtempSync(join(tmpdir(), 'actualizar-'))
+// En macOS la carpeta temporal es un enlace, y la lista de procesos muestra la ruta real.
+const work = realpathSync(mkdtempSync(join(tmpdir(), 'actualizar-')))
 
 let exe, asar
 if (windows) {
@@ -37,10 +38,11 @@ const installed = () => {
   }
 }
 
-const running = () => {
-  const list = windows ? execFileSync('tasklist', { encoding: 'utf8' }) : execFileSync('ps', ['-axo', 'command'], { encoding: 'utf8' })
-  return list.split('\n').some((line) => (windows ? line.startsWith('SubSub.exe') : line.startsWith(exe)))
-}
+const processes = () =>
+  (windows ? execFileSync('tasklist', { encoding: 'utf8' }) : execFileSync('ps', ['-axo', 'command'], { encoding: 'utf8' }))
+    .split('\n')
+    .filter((line) => line.includes('SubSub'))
+const running = () => processes().some((line) => (windows ? line.startsWith('SubSub.exe') : line.startsWith(exe)))
 
 const server = createServer((request, response) => {
   const file = join(next, basename(request.url.split('?')[0]))
@@ -65,7 +67,7 @@ try {
 
   for (let i = 0; i < 90 && !(installed() === version && running()); i++) await sleep(2000)
   if (installed() !== version) throw new Error(`Sigue en la versión ${installed()}`)
-  if (!running()) throw new Error('Se actualizó, pero no volvió a abrirse.')
+  if (!running()) throw new Error(`Se actualizó, pero no volvió a abrirse. Procesos: ${JSON.stringify(processes())}`)
   console.log(`ACTUALIZACIÓN CORRECTA: ${before} → ${version}`)
 } catch (error) {
   failed = error
