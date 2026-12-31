@@ -1,8 +1,9 @@
 import { Check, X } from 'lucide-react'
 import { useState } from 'react'
 import { FONTS, PRESETS } from '../../../shared/styles'
-import type { Animation, Display, Position, SubtitleStyle, Transition } from '../../../shared/types'
+import type { Animation, Destination, Display, Position, SubtitleStyle, Transition } from '../../../shared/types'
 import { myStyles, saveMyStyles } from '../prefs'
+import { PROFILES, type Profile } from '../profiles'
 import { StyleSample } from './StyleSample'
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
   longLines: number
   onSplitLong: () => void
   onRedistribute: (maxWords: number | null) => void
+  destination?: Destination
+  onProfile: (profile: Profile) => void
 }
 
 const WORDS: [string, number | null][] = [
@@ -84,6 +87,17 @@ export function StylePanel(props: Props) {
 
   return (
     <aside className="style-panel">
+      <div className="words-per-line">
+        <span>Destino</span>
+        <div>
+          {PROFILES.map((p) => (
+            <button key={p.id} aria-pressed={props.destination === p.id} title={p.help} onClick={() => props.onProfile(p)}>
+              {p.name}
+            </button>
+          ))}
+        </div>
+        <small>Cambia estilo, líneas, zonas y formatos de una vez.</small>
+      </div>
       <h2>Estilo</h2>
       <div className="presets">
         {PRESETS.map((p) => (
@@ -170,13 +184,21 @@ export function StylePanel(props: Props) {
 
       <label>
         <span>Posición</span>
-        <select value={style.position} onChange={(e) => set('position', e.target.value as Position)}>
+        <select
+          value={style.pos ? 'free' : style.position}
+          onChange={(e) => onChange({ ...style, pos: undefined, position: e.target.value as Position }, 'style-position')}
+        >
+          {style.pos && (
+            <option value="free" disabled>
+              Libre (arrastrada)
+            </option>
+          )}
           <option value="bottom">Abajo</option>
           <option value="middle">Centro</option>
           <option value="top">Arriba</option>
         </select>
       </label>
-      {style.position !== 'middle' && slider('Distancia al borde (%)', 'margin', 0, 45)}
+      {!style.pos && style.position !== 'middle' && slider('Distancia al borde (%)', 'margin', 0, 45)}
 
       <label>
         <span>Transición</span>

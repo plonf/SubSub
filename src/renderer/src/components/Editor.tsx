@@ -5,6 +5,7 @@ import {
   Download,
   FileText,
   Languages,
+  ListChecks,
   Megaphone,
   Plus,
   Redo2,
@@ -12,25 +13,30 @@ import {
   Search,
   Settings,
   Undo2,
-  Wrench
+  Wrench,
+  Zap
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { toAss } from '../../../shared/ass'
+import { subtitleBox, toAss } from '../../../shared/ass'
 import { allIssues, shownText } from '../../../shared/checks'
 import { findCuts } from '../../../shared/cuts'
 import { countMatches, replaceAll } from '../../../shared/replace'
 import { maxCharsPerLine, round, wrapText } from '../../../shared/segment'
-import type { Clip, Correction, Cue, Display, Language, LoadedProject, Project, PublicSettings } from '../../../shared/types'
+import type { Clip, Correction, Cue, Display, ExportRequest, Language, LoadedProject, Point, Project, PublicSettings } from '../../../shared/types'
 import type { Run } from '../App'
 import { mergeCues, newId, redistribute, retime, splitCue, splitLong } from '../edit'
-import { remember } from '../prefs'
+import { lastExport, rememberExport, remember } from '../prefs'
+import { applyProfile, profileOf, type Profile } from '../profiles'
+import { exportSummary } from './ExportDialog'
 import { Actions, ask, Dialog, MAC, MenuButton, MOD, plural } from '../ui'
 import { CueList } from './CueList'
 import { ExportDialog } from './ExportDialog'
 import { Preview } from './Preview'
+import { ReviewPanel } from './ReviewPanel'
 import { StylePanel } from './StylePanel'
 import { Timeline } from './Timeline'
 import { ClipsDialog, CutsDialog, PublishDialog, ScriptDialog } from './Tools'
+import type { Zone } from '../zones'
 
 interface Props {
   loaded: LoadedProject
@@ -39,7 +45,7 @@ interface Props {
   onClose: () => void
   onSettings: () => void
   onHelp: () => void
-  notify: (messages: string[]) => void
+  notify: (messages: string[], kind?: 'success' | 'info', path?: string) => void
   /** Se soltó otro video sobre el editor. */
   onOpenFiles: (files: File[]) => void
 }
@@ -75,6 +81,14 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   const [clips, setClips] = useState<(Clip & { chosen: boolean })[]>([])
   /** Herramienta que se vuelve a abrir cuando termina de verse un clip. */
   const reopen = useRef<Tool | null>(null)
+  const [reviewing, setReviewing] = useState(false)
+  const [zone, setZone] = useState<Zone | ''>(() => (localStorage.getItem('zone') as Zone | null) ?? '')
+  /** Lo último que se arrastró, para poder dejar el cambio en una sola línea. */
+  const [dragged, setDragged] = useState<{ cueId: string; before: Point | undefined; own: boolean } | null>(null)
+  const chooseZone = (next: Zone | '') => {
+    setZone(next)
+    localStorage.setItem('zone', next)
+  }
   const cuts = useMemo(() => findCuts(project, loaded.peaks), [project.cues, project.cuts, project.media, loaded.peaks])
   const skip = useRef(cuts)
   skip.current = cuts
@@ -143,9 +157,13 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       // Con una ventana o un menú abierto, los atajos no deben actuar por detrás.
       const target = e.target as HTMLElement
       if (document.querySelector('dialog[open]') || target.closest('[role=menu]')) return
+      if (reviewing && !e.ctrlKey && !e.metaKey && reviewKey(e)) return
       const typing = target.matches('input:not([type=range]):not([type=checkbox]), textarea, select')
       const letter = e.key.toLowerCase()
-      if ((e.ctrlKey || e.metaKey) && letter === 'f') {
+      if ((e.ctrlKey || e.metaKey) && letter === 'e') {
+        e.preventDefault()
+        void quickExport()
+      } else if ((e.ctrlKey || e.metaKey) && letter === 'f') {
         e.preventDefault()
         setTool('replace')
       } else if (e.ctrlKey || e.metaKey) {
@@ -164,6 +182,22 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
     return () => window.removeEventListener('keydown', key)
   })
 
+  /** En la revisión bastan dos teclas: Intro da por buena la línea y espacio la oye desde el principio. */
+  const reviewKey = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement
+    if (e.key === 'Escape') {
+      setReviewing(false)
+      return true
+    }
+    if (target.matches('textarea, input, select, button:focus-visible')) return false
+    const cue = project.cues.find((c) => c.id === selected)
+    if (!cue || (e.key !== 'Enter' && e.code !== 'Space')) return false
+    e.preventDefault()
+    if (e.key === 'Enter') confirmCue(cue)
+    else listen(cue)
+    return true
+  }
+
   const maxChars = maxCharsPerLine(project.media.width, project.media.height, project.style.fontSize)
   const issues = useMemo(
     () => new Map(project.cues.map((c, i) => [c.id, allIssues(c, project.cues[i + 1], maxChars, project.display)])),
@@ -177,6 +211,73 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   useEffect(() => {
     if (playing && active && !document.activeElement?.matches('textarea, input.time')) setSelected(active)
   }, [active, playing])
+
+  const current = project.cues.find((c) => c.id === selected) ?? null
+  // En la revisión cada línea se oye sola al llegar a ella.
+  useEffect(() => {
+    if (reviewing && current && !current.confirmed) listen(current)
+  }, [reviewing, selected])
+
+  const startReview = () => {
+    const from = project.cues.findIndex((c) => c.id === selected)
+    const first = doubtful.find((c) => project.cues.indexOf(c) >= from) ?? doubtful[0]
+    if (!first) return
+    setSelected(first.id)
+    setTool(null)
+    setReviewing(true)
+  }
+
+  const shownCue = project.cues.find((c) => c.id === active) ?? null
+  const box = shownCue ? subtitleBox(shownCue, project) : null
+
+  const move = (pos: Point) => {
+    if (!shownCue) return
+    if (shownCue.pos) replace({ ...shownCue, pos }, `drag-${shownCue.id}`)
+    else commit({ ...project, style: { ...project.style, pos } }, 'drag')
+  }
+  const moved = (before: Point | undefined) => shownCue && setDragged({ cueId: shownCue.id, before, own: !!shownCue.pos })
+  /** Devuelve las demás líneas a su sitio y deja el nuevo solo en esta. */
+  const onlyThis = () => {
+    const cue = project.cues.find((c) => c.id === dragged?.cueId)
+    if (!cue || !project.style.pos) return
+    const cues = project.cues.map((c) => (c.id === cue.id ? { ...c, pos: project.style.pos } : c))
+    commit({ ...project, cues, style: { ...project.style, pos: dragged!.before } })
+    setDragged(null)
+  }
+  const backToGeneral = () => {
+    const cue = project.cues.find((c) => c.id === dragged?.cueId)
+    if (cue) replace({ ...cue, pos: undefined })
+    setDragged(null)
+  }
+
+  const useProfile = (profile: Profile) => {
+    commit(applyProfile(project, profile))
+    chooseZone(profile.zone)
+    setDragged(null)
+  }
+
+  const profile = profileOf(project.destination)
+  /** Lo que repite el botón de un clic: lo último exportado o lo que pide el destino. */
+  const quick =
+    lastExport(project.destination) ??
+    (profile && { kinds: profile.kinds, versions: [project.display], resolution: profile.resolution, cut: true })
+
+  const quickExport = async () => {
+    if (!quick) return setExporting(true)
+    const versions = quick.versions.filter((v) => v === 'original' || project.translationLanguage)
+    const request: ExportRequest = {
+      ...quick,
+      versions: versions.length ? versions : [project.display],
+      cut: quick.cut && cuts.length > 0,
+      project,
+      repeat: true
+    }
+    const path = await run(() => window.api.export(request))
+    if (!path) return
+    rememberExport(project.destination, quick)
+    const left = doubtful.length ? ` Quedaban ${plural(doubtful.length, 'línea', 'líneas')} por revisar.` : ''
+    notify([`Exportado: ${path.split(/[\\/]/).pop()}.${left}`], 'success', path)
+  }
 
   const select = (cue: Cue) => {
     setSelected(cue.id)
@@ -332,6 +433,16 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         <button className="icon ghost" onClick={onSettings} aria-label="Ajustes" title="Ajustes">
           <Settings />
         </button>
+        {quick && (
+          <button
+            className="icon"
+            onClick={() => void quickExport()}
+            aria-label="Exportar como la última vez"
+            title={`Exportar de una vez: ${exportSummary(quick)} (${MOD}E)`}
+          >
+            <Zap />
+          </button>
+        )}
         <button className="primary" onClick={() => setExporting(true)}>
           <Download />
           Exportar
@@ -339,10 +450,26 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       </header>
 
       <section className="left">
+        {reviewing && (
+          <ReviewPanel
+            cue={current && (!current.confirmed || doubtful.length) ? current : null}
+            pending={doubtful.length}
+            issues={(current && issues.get(current.id)) || []}
+            display={project.display}
+            onChange={(cue) => replace({ ...cue, doubts: [] }, `text-${cue.id}`)}
+            onConfirm={() => current && confirmCue(current)}
+            onListen={() => current && listen(current)}
+            onSkip={nextDoubt}
+            onExit={() => setReviewing(false)}
+          />
+        )}
+        {!reviewing && (
+          <>
         <div className="summary">
           {doubtful.length ? (
-            <button className="pending" onClick={nextDoubt}>
-              {doubtful.length} por revisar · siguiente
+            <button className="pending" onClick={startReview} title="Recorre solo las líneas dudosas">
+              <ListChecks />
+              Revisar {doubtful.length}
             </button>
           ) : (
             <span className="ok">Nada pendiente de revisar</span>
@@ -417,6 +544,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
             <button onClick={() => setLearned(null)}>No</button>
           </div>
         )}
+          </>
+        )}
       </section>
 
       <Preview
@@ -439,7 +568,17 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         onError={() => setVideoError('La vista previa no puede reproducir este video.')}
         media={project.media}
         style={project.style}
-        onMargin={(margin) => commit({ ...project, style: { ...project.style, margin } })}
+        zone={zone}
+        onZone={chooseZone}
+        box={box}
+        onMargin={(margin) => commit({ ...project, style: { ...project.style, margin, pos: undefined } })}
+        onMove={move}
+        onMoveEnd={moved}
+        own={!!shownCue?.pos}
+        dragged={dragged && shownCue?.id === dragged.cueId ? (dragged.own ? 'one' : 'all') : null}
+        onOnlyThis={onlyThis}
+        onGeneral={backToGeneral}
+        onKeep={() => setDragged(null)}
       />
 
       <StylePanel
@@ -451,6 +590,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         longLines={longLines}
         onSplitLong={() => setCues(splitLong(project.cues, tooLong))}
         onRedistribute={(max) => setCues(redistribute(project.cues, max, tooLong))}
+        destination={project.destination}
+        onProfile={useProfile}
       />
 
       <Timeline
@@ -467,7 +608,20 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       />
 
       {(saveError || videoError) && <div className="save-error">{saveError || videoError}</div>}
-      {exporting && <ExportDialog project={project} cuts={cuts} pending={doubtful.length} run={run} onClose={() => setExporting(false)} />}
+      {exporting && (
+        <ExportDialog
+          project={project}
+          cuts={cuts}
+          pending={doubtful.length}
+          run={run}
+          initial={quick}
+          onReview={() => {
+            setExporting(false)
+            startReview()
+          }}
+          onClose={() => setExporting(false)}
+        />
+      )}
       {tool === 'cuts' && <CutsDialog project={project} cuts={cuts} onChange={(c) => commit({ ...project, cuts: c }, 'cuts')} onClose={() => setTool(null)} />}
       {tool === 'script' && <ScriptDialog cues={project.cues} onApply={setCues} onClose={() => setTool(null)} />}
       {tool === 'publish' &&

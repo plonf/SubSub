@@ -8,6 +8,8 @@ interface Stored {
   elevenLabsKey?: string
   anthropicKey?: string
   llmModel?: LlmModel
+  /** Carpeta de la última exportación; solo la escribe el proceso principal. */
+  exportFolder?: string
 }
 
 const file = () => join(app.getPath('userData'), 'settings.json')
@@ -66,4 +68,10 @@ export async function saveSettings(update: SettingsUpdate): Promise<PublicSettin
   if (update.llmModel) stored.llmModel = update.llmModel
   await writeFile(file(), JSON.stringify(stored), { mode: 0o600 })
   return publicSettings()
+}
+
+export const exportFolder = async () => (await read()).exportFolder
+
+export async function rememberFolder(folder: string): Promise<void> {
+  await writeFile(file(), JSON.stringify({ ...(await read()), exportFolder: folder }), { mode: 0o600 })
 }

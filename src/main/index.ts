@@ -11,7 +11,7 @@ import { publishTexts, suggestClips, type LlmContext } from './llm'
 import { addThumbnail, importProject, processVideo, translate } from './pipeline'
 import { handleProtocol, ORIGIN, registerMedia, registerScheme } from './protocol'
 import { selfTest } from './selftest'
-import { publicSettings, saveSettings, secrets } from './settings'
+import { publicSettings, saveSettings, secrets, exportFolder, rememberFolder } from './settings'
 import * as store from './store'
 import * as updater from './updater'
 
@@ -133,7 +133,7 @@ async function cutsFor(project: Project, cut: boolean) {
 }
 
 /** Devuelve el archivo creado o, si son varios, el primero. */
-async function exportProject({ kinds, versions, resolution, cut, project }: ExportRequest): Promise<string | null> {
+async function exportProject({ kinds, versions, resolution, cut, project, repeat }: ExportRequest): Promise<string | null> {
   const stem = basename(project.videoPath, extname(project.videoPath))
   const outputs = versions.flatMap((display) =>
     kinds.map((kind) => {
@@ -149,8 +149,15 @@ async function exportProject({ kinds, versions, resolution, cut, project }: Expo
   )
   if (!outputs.length) return null
 
+  // Exportar de un clic usa la carpeta de la última vez, sin pisar nada.
+  const last = repeat ? await exportFolder() : undefined
+  const reuse = last && (await stat(last).then((s) => s.isDirectory(), () => false)) ? last : null
+
   let paths: string[]
-  if (outputs.length === 1) {
+  if (reuse) {
+    paths = []
+    for (const output of outputs) paths.push(await free(reuse, output.name))
+  } else if (outputs.length === 1) {
     const [only] = outputs
     const chosen = await dialog.showSaveDialog(window!, {
       defaultPath: join(dirname(project.videoPath), only.name),
@@ -183,6 +190,7 @@ async function exportProject({ kinds, versions, resolution, cut, project }: Expo
       }
     }
   })
+  await rememberFolder(dirname(paths[0]))
   if (videos) announce(videos > 1 ? 'Los videos subtitulados ya están listos.' : 'El video subtitulado ya está listo.')
   return paths[0]
 }

@@ -1,4 +1,4 @@
-import type { Cue, Project, SubtitleStyle } from './types'
+import type { Cue, Point, Project, SubtitleStyle } from './types'
 import { maxCharsPerLine, wrapText } from './segment'
 import { bare, timedWords, tokens } from './timing'
 
@@ -63,7 +63,15 @@ function decorator(style: SubtitleStyle, keywords: Set<string>, now: number) {
 }
 
 /** Transición de entrada y salida; en una línea animada se reparte entre su primer y último tramo. */
-function transitionTags(style: SubtitleStyle, width: number, height: number, marginV: number, first: boolean, last: boolean): string {
+function transitionTags(
+  style: SubtitleStyle,
+  pos: Point | undefined,
+  width: number,
+  height: number,
+  marginV: number,
+  first: boolean,
+  last: boolean
+): string {
   const fade = (into: number, out: number) => (first || last ? `\\fad(${first ? into : 0},${last ? out : 0})` : '')
   let tags = ''
   switch (style.transition) {
@@ -79,13 +87,17 @@ function transitionTags(style: SubtitleStyle, width: number, height: number, mar
       break
     case 'slide': {
       tags = fade(120, 100)
-      if (first) {
-        const x = Math.round(width / 2)
-        const y = style.position === 'bottom' ? height - marginV : style.position === 'top' ? marginV : Math.round(height / 2)
-        tags += `\\move(${x},${y + Math.round(height * 0.03)},${x},${y},0,180)`
-      }
       break
     }
+  }
+  const slides = first && style.transition === 'slide'
+  if (pos || slides) {
+    const x = Math.round(pos ? pos.x * width : width / 2)
+    const rest = style.position === 'bottom' ? height - marginV : style.position === 'top' ? marginV : Math.round(height / 2)
+    const y = Math.round(pos ? pos.y * height : rest)
+    // Con sitio propio, el punto es el centro del texto.
+    if (pos) tags += '\\an5'
+    tags += slides ? `\\move(${x},${y + Math.round(height * 0.03)},${x},${y},0,180)` : `\\pos(${x},${y})`
   }
   return tags && `{${tags}}`
 }
@@ -114,10 +126,27 @@ function dialogues(cue: Cue, project: Project, maxChars: number, keywords: Set<s
 
   return events.map((event, i) => {
     const now = style.animation === 'none' ? -1 : event.word
-    const tags = transitionTags(style, media.width, media.height, marginV, i === 0, i === events.length - 1)
+    const tags = transitionTags(style, cue.pos ?? style.pos, media.width, media.height, marginV, i === 0, i === events.length - 1)
     const body = lines(main, maxChars, style, decorator(style, keywords, now)) + second
     return `Dialogue: 0,${assTime(event.start)},${assTime(event.end)},Default,,0,0,0,,${tags}${body}`
   })
+}
+
+/** Dónde cae aproximadamente una línea, en fracciones del video: para arrastrarla y avisar de lo que la tapa. */
+export function subtitleBox(cue: Cue, project: Project): { x: number; y: number; width: number; height: number } {
+  const { style, display, media } = project
+  const k = Math.min(media.width, media.height) / 1080
+  const size = style.fontSize * k
+  const maxChars = maxCharsPerLine(media.width, media.height, style.fontSize)
+  const main = wrapText(display === 'translation' ? cue.translation || cue.text : cue.text, maxChars)
+  const second = display === 'bilingual' && cue.translation ? wrapText(cue.translation, Math.round(maxChars / style.secondaryScale)) : []
+  const widest = Math.max(1, ...main.map((l) => l.length), ...second.map((l) => l.length * style.secondaryScale))
+  const height = Math.min(1, ((main.length + second.length * style.secondaryScale) * size * 1.25) / media.height)
+  const width = Math.min(0.9, (widest * size * 0.55) / media.width)
+  const at = cue.pos ?? style.pos
+  const margin = style.margin / 100
+  const y = at ? at.y : style.position === 'bottom' ? 1 - margin - height / 2 : style.position === 'top' ? margin + height / 2 : 0.5
+  return { x: at?.x ?? 0.5, y, width, height }
 }
 
 /** El mismo archivo alimenta la vista previa y el render final. */

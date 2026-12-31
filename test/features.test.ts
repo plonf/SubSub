@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { redistribute } from '../src/renderer/src/edit'
-import { toAss } from '../src/shared/ass'
+import { applyProfile, PROFILES } from '../src/renderer/src/profiles'
+import { subtitleBox, toAss } from '../src/shared/ass'
 import { findCuts, retimed, shift, slice, stripFillers } from '../src/shared/cuts'
 import { countMatches, learnable, replaceAll } from '../src/shared/replace'
 import { alignScript } from '../src/shared/script'
@@ -161,5 +162,45 @@ describe('importar y guion', () => {
     const { cues, match } = alignScript(heard, '¡Hola, mundo! ¿Cómo estás?')
     expect(cues.map((c) => c.text)).toEqual(['¡Hola, mundo!', '¿Cómo estás?'])
     expect(match).toBe(0.75)
+  })
+})
+
+describe('sitio del subtítulo', () => {
+  const media = { duration: 10, width: 1080, height: 1920, videoCodec: 'h264', audioCodec: 'aac' }
+  const cue = { id: 'a', start: 0, end: 2, text: 'hola mundo', words: [], doubts: [] }
+  const project = (style: object, extra: object = {}) =>
+    ({ version: 1, id: 'x', videoPath: '', name: '', updatedAt: 0, media, display: 'original', translationLanguage: null, style: { ...DEFAULT_STYLE, ...style }, cues: [{ ...cue, ...extra }] }) as Project
+
+  it('coloca el texto donde se arrastró, y la línea manda sobre el estilo', () => {
+    expect(toAss(project({ pos: { x: 0.5, y: 0.25 } }))).toContain('{\\an5\\pos(540,480)}')
+    expect(toAss(project({ pos: { x: 0.5, y: 0.25 } }, { pos: { x: 0.2, y: 0.9 } }))).toContain('\\pos(216,1728)')
+    expect(toAss(project({}))).not.toContain('\\pos')
+  })
+
+  it('al deslizar, termina en el sitio elegido', () => {
+    expect(toAss(project({ transition: 'slide', pos: { x: 0.5, y: 0.5 } }))).toContain('\\an5\\move(540,1018,540,960,0,180)')
+  })
+
+  it('estima el recuadro para poder agarrarlo', () => {
+    const below = subtitleBox(cue, project({}))
+    expect(below.x).toBe(0.5)
+    expect(below.y + below.height / 2).toBeCloseTo(1 - DEFAULT_STYLE.margin / 100)
+    expect(subtitleBox(cue, project({ pos: { x: 0.3, y: 0.4 } }))).toMatchObject({ x: 0.3, y: 0.4 })
+  })
+})
+
+describe('perfiles por destino', () => {
+  it('reparte las palabras y aparta el texto de los botones de la red', () => {
+    const words = 'uno dos tres cuatro cinco seis siete'.split(' ').map((text, i) => ({ text, start: i, end: i + 1, conf: 1 }))
+    const project = {
+      media: { duration: 8, width: 1080, height: 1920, videoCodec: 'h264', audioCodec: 'aac' },
+      display: 'original',
+      style: DEFAULT_STYLE,
+      cues: [{ id: 'a', start: 0, end: 7, text: words.map((w) => w.text).join(' '), words, doubts: [] }]
+    } as unknown as Project
+    const result = applyProfile(project, PROFILES[0])
+    expect(result.destination).toBe('redes')
+    expect(result.cues.every((c) => c.text.split(' ').length <= 3)).toBe(true)
+    expect(result.style.margin).toBeGreaterThan(25)
   })
 })

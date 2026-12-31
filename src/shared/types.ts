@@ -21,6 +21,8 @@ export interface Cue {
   doubts: string[]
   /** La persona ya la revisó y la dio por buena. */
   confirmed?: boolean
+  /** Sitio propio de esta línea, si se movió solo ella. */
+  pos?: Point
 }
 
 export type Position = 'bottom' | 'middle' | 'top'
@@ -29,7 +31,15 @@ export type Transition = 'none' | 'fade' | 'pop' | 'slide'
 /** Cómo se animan las palabras mientras se dicen. */
 export type Animation = 'none' | 'highlight' | 'karaoke' | 'reveal' | 'bounce'
 
+/** Centro del subtítulo, en fracciones del ancho y del alto del video. */
+export interface Point {
+  x: number
+  y: number
+}
+
 export interface SubtitleStyle {
+  /** Sitio elegido arrastrando; manda sobre `position` y `margin`. */
+  pos?: Point
   animation: Animation
   /** Color de la palabra que suena y de las palabras clave. */
   highlightColor: string
@@ -90,7 +100,11 @@ export interface Project {
   cuts?: CutSettings
   /** Textos para publicar ya escritos: se pagan una sola vez. */
   publish?: PublishTexts
+  /** Para qué red o formato es el video. */
+  destination?: Destination
 }
+
+export type Destination = 'redes' | 'youtube' | 'curso'
 
 /** Qué se quita del video al exportar. */
 export interface CutSettings {
@@ -197,6 +211,8 @@ export interface ExportRequest {
   /** Aplicar los recortes configurados en el proyecto. */
   cut: boolean
   project: Project
+  /** Guardar en la carpeta de la última vez, sin preguntar. */
+  repeat?: boolean
 }
 
 export interface Clip extends Span {

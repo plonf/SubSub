@@ -16,10 +16,12 @@ interface Notice {
   lines: string[]
   /** Había una ventana abierta: un aviso detrás de ella no se podría ver. */
   modal: boolean
+  /** Archivo que se puede mostrar en su carpeta. */
+  path?: string
 }
 
-const notice = (lines: string[], kind: Notice['kind']): Notice | null =>
-  lines.length ? { kind, lines, modal: !!document.querySelector('dialog[open]:not(.progress)') } : null
+const notice = (lines: string[], kind: Notice['kind'], path?: string): Notice | null =>
+  lines.length ? { kind, lines, path, modal: !!document.querySelector('dialog[open]:not(.progress)') } : null
 
 export function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null)
@@ -82,7 +84,7 @@ export function App() {
     }
   }
 
-  const notify = (lines: string[], kind: Notice['kind'] = 'info') => setMessage(notice(lines, kind))
+  const notify = (lines: string[], kind: Notice['kind'] = 'info', path?: string) => setMessage(notice(lines, kind, path))
 
   const open = async (id: string, warnings: string[] = [], fresh = false) => {
     const project = await run(() => window.api.loadProject(id))
@@ -175,6 +177,11 @@ export function App() {
               {message.lines.map((line) => (
                 <p key={line}>{line}</p>
               ))}
+              {message.path && (
+                <button className="link" onClick={() => void window.api.showInFolder(message.path!)}>
+                  Mostrar en la carpeta
+                </button>
+              )}
             </div>
             <button className="icon ghost" aria-label="Cerrar" onClick={() => setMessage(null)}>
               <X />

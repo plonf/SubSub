@@ -1,9 +1,20 @@
 import { CircleHelp, Film, Settings, Trash2, Upload } from 'lucide-react'
 import { useEffect, useState, type DragEvent } from 'react'
-import type { Engine, Language, OpenedVideo, ProjectSummary, PublicSettings, SpokenLanguage, TranscribeOptions } from '../../../shared/types'
+import type {
+  Destination,
+  Engine,
+  Language,
+  OpenedVideo,
+  ProcessResult,
+  ProjectSummary,
+  PublicSettings,
+  SpokenLanguage,
+  TranscribeOptions
+} from '../../../shared/types'
 import type { Run } from '../App'
 import logo from '../assets/logo.png'
 import { allStyles, corrections } from '../prefs'
+import { applyProfile, PROFILES, profileOf, profileStyle } from '../profiles'
 import { formatDate, formatTime } from '../time'
 import { ask, plural } from '../ui'
 
@@ -44,6 +55,8 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
   const [review, setReview] = useState(settings.hasAnthropicKey)
   const [translateTo, setTranslateTo] = useState<Language | ''>('')
   const [style, setStyle] = useState(() => localStorage.getItem('style') ?? styles[0].name)
+  const [destination, setDestination] = useState<Destination | ''>(() => (localStorage.getItem('destination') as Destination | null) ?? '')
+  const profile = profileOf(destination || undefined)
   const [glossary, setGlossary] = useState(() => localStorage.getItem('glossary') ?? '')
 
   useEffect(() => {
@@ -88,8 +101,17 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
     localStorage.setItem('glossary', glossary)
     localStorage.setItem('style', style)
     localStorage.setItem('language', language)
-    const chosen = styles.find((s) => s.name === style) ?? styles[0]
-    return { engine, language, review, translateTo: translateTo || null, style: chosen.style, glossary, corrections: corrections() }
+    localStorage.setItem('destination', destination)
+    return { engine, language, review, translateTo: translateTo || null, style: chosenStyle(), glossary, corrections: corrections() }
+  }
+
+  const chosenStyle = () => (profile ? profileStyle(profile) : (styles.find((s) => s.name === style) ?? styles[0]).style)
+
+  /** Con un destino elegido, las líneas se reparten como él pide. */
+  const adapt = async (result: ProcessResult) => {
+    if (!profile) return
+    localStorage.setItem('zone', profile.zone)
+    await window.api.saveProject(applyProfile(result.project, profile))
   }
 
   const replaceExisting = async () =>
@@ -100,7 +122,9 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
     if (!video) return
     if (!(await replaceExisting())) return
     const result = await run(() => window.api.process(video, options()))
-    if (result) await open(result.project.id, result.warnings, true)
+    if (!result) return
+    await adapt(result)
+    await open(result.project.id, result.warnings, true)
   }
 
   /** Varios videos, uno tras otro. Los que ya tenían subtítulos no se tocan. */
@@ -113,7 +137,9 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
       for (const [i, next] of pending.entries()) {
         label(`Video ${i + 1} de ${pending.length}: ${next.name}`)
         try {
-          const { warnings } = await window.api.process(next, chosen)
+          const result = await window.api.process(next, chosen)
+          await adapt(result)
+          const { warnings } = result
           done++
           notes.push(...warnings.map((w) => `${next.name}: ${w}`))
           if (warnings.some((w) => w.startsWith('Se canceló'))) break
@@ -132,9 +158,11 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
   const importFile = async () => {
     if (!video) return
     if (!(await replaceExisting())) return
-    const chosen = styles.find((s) => s.name === style) ?? styles[0]
-    const result = await run(() => window.api.importSubtitles(video, chosen.style))
-    if (result) await open(result.project.id, result.warnings)
+    const result = await run(() => window.api.importSubtitles(video, chosenStyle()))
+    if (!result) return
+    // Las líneas de un archivo ya hecho se respetan: solo se marca el destino.
+    if (profile) await window.api.saveProject({ ...result.project, destination: profile.id })
+    await open(result.project.id, result.warnings)
   }
 
   return (
@@ -278,15 +306,29 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
             </label>
           </fieldset>
 
-          <label className="column">
-            Estilo inicial
-            <select value={style} onChange={(e) => setStyle(e.target.value)}>
-              {styles.map((p) => (
-                <option key={p.name}>{p.name}</option>
+          <div className="words-per-line">
+            <span>Para dónde es</span>
+            <div>
+              {[...PROFILES, { id: '' as const, name: 'Personalizado' }].map((p) => (
+                <button key={p.id} aria-pressed={destination === p.id} onClick={() => setDestination(p.id)}>
+                  {p.name}
+                </button>
               ))}
-            </select>
-            <small>Define también el largo de las líneas. Puedes cambiar el estilo después.</small>
-          </label>
+            </div>
+            <small>{profile ? profile.help : 'Eliges el estilo tú.'}</small>
+          </div>
+
+          {!profile && (
+            <label className="column">
+              Estilo inicial
+              <select value={style} onChange={(e) => setStyle(e.target.value)}>
+                {styles.map((p) => (
+                  <option key={p.name}>{p.name}</option>
+                ))}
+              </select>
+              <small>Define también el largo de las líneas. Puedes cambiar el estilo después.</small>
+            </label>
+          )}
 
           <label className="column">
             Nombres y términos especiales (opcional)

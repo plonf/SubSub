@@ -1,16 +1,17 @@
 import { useState } from 'react'
+import { rememberExport, type ExportChoice } from '../prefs'
 import type { Display, ExportKind, Project, Resolution, Span } from '../../../shared/types'
 import type { Run } from '../App'
 import { Actions, Dialog, plural } from '../ui'
 import { Success } from './Success'
 
-const KINDS: { value: ExportKind; name: string; help: string }[] = [
-  { value: 'video', name: 'Video subtitulado (MP4)', help: 'Los subtítulos quedan grabados en la imagen.' },
-  { value: 'srt', name: 'Subtítulos SRT', help: 'Para YouTube y la mayoría de editores.' },
-  { value: 'txt', name: 'Texto con tiempos (TXT)', help: 'Cada línea con su minuto y segundo.' },
-  { value: 'plain', name: 'Solo el texto (TXT)', help: 'La transcripción corrida, sin tiempos.' },
-  { value: 'vtt', name: 'Subtítulos VTT', help: 'Para páginas web.' },
-  { value: 'ass', name: 'Subtítulos ASS', help: 'Conserva la letra, los colores y la animación.' }
+const KINDS: { value: ExportKind; short: string; name: string; help: string }[] = [
+  { value: 'video', short: 'video MP4', name: 'Video subtitulado (MP4)', help: 'Los subtítulos quedan grabados en la imagen.' },
+  { value: 'srt', short: 'SRT', name: 'Subtítulos SRT', help: 'Para YouTube y la mayoría de editores.' },
+  { value: 'txt', short: 'texto con tiempos', name: 'Texto con tiempos (TXT)', help: 'Cada línea con su minuto y segundo.' },
+  { value: 'plain', short: 'texto', name: 'Solo el texto (TXT)', help: 'La transcripción corrida, sin tiempos.' },
+  { value: 'vtt', short: 'VTT', name: 'Subtítulos VTT', help: 'Para páginas web.' },
+  { value: 'ass', short: 'ASS', name: 'Subtítulos ASS', help: 'Conserva la letra, los colores y la animación.' }
 ]
 
 const VERSIONS: [Display, string][] = [
@@ -24,22 +25,34 @@ interface Props {
   cuts: Span[]
   pending: number
   run: Run
+  /** Lo elegido la última vez, o lo que pide el destino. */
+  initial?: ExportChoice
+  onReview: () => void
   onClose: () => void
 }
 
+/** «video MP4 + SRT», para saber qué hará el botón de un clic. */
+export const exportSummary = (choice: ExportChoice) =>
+  choice.kinds.map((k) => KINDS.find((x) => x.value === k)!.short).join(' + ')
+
 const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value])
 
-export function ExportDialog({ project, cuts, pending, run, onClose }: Props) {
-  const [kinds, setKinds] = useState<ExportKind[]>(['video'])
-  const [versions, setVersions] = useState<Display[]>([project.display])
-  const [resolution, setResolution] = useState<Resolution>('original')
-  const [cut, setCut] = useState(true)
+export function ExportDialog({ project, cuts, pending, run, initial, onReview, onClose }: Props) {
+  const [kinds, setKinds] = useState<ExportKind[]>(initial?.kinds ?? ['video'])
+  const [versions, setVersions] = useState<Display[]>(() => {
+    const usable = initial?.versions.filter((v) => v === 'original' || project.translationLanguage)
+    return usable?.length ? usable : [project.display]
+  })
+  const [resolution, setResolution] = useState<Resolution>(initial?.resolution ?? 'original')
+  const [cut, setCut] = useState(initial?.cut ?? true)
   const [saved, setSaved] = useState('')
   const files = kinds.length * versions.length
 
   const save = async () => {
     const path = await run(() => window.api.export({ kinds, versions, resolution, cut: cut && cuts.length > 0, project }))
-    if (path) setSaved(path)
+    if (!path) return
+    rememberExport(project.destination, { kinds, versions, resolution, cut })
+    setSaved(path)
   }
 
   return (
@@ -64,7 +77,15 @@ export function ExportDialog({ project, cuts, pending, run, onClose }: Props) {
           </>
         ) : (
           <>
-            {pending > 0 && <p className="warning">Quedan {plural(pending, 'línea', 'líneas')} por revisar. Puedes exportar igualmente.</p>}
+            {pending > 0 && (
+              <p className="warning">
+                Quedan {plural(pending, 'línea', 'líneas')} por revisar. Puedes exportar igualmente, o{' '}
+                <button className="link" onClick={onReview}>
+                  revisarlas ahora
+                </button>
+                .
+              </p>
+            )}
             <fieldset>
               <legend>Qué exportar (puedes marcar varios)</legend>
               {KINDS.map((k) => (

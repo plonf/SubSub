@@ -1,8 +1,15 @@
 import JASSUB from 'jassub'
 import { Pause, Play } from 'lucide-react'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject
+} from 'react'
 import { FONTS } from '../../../shared/styles'
-import type { MediaInfo, SubtitleStyle } from '../../../shared/types'
+import type { MediaInfo, Point, SubtitleStyle } from '../../../shared/types'
 import { formatTime } from '../time'
 import { ZONES, type Zone } from '../zones'
 
@@ -20,6 +27,19 @@ interface Props {
   media: MediaInfo
   style: SubtitleStyle
   onMargin: (margin: number) => void
+  zone: Zone | ''
+  onZone: (zone: Zone | '') => void
+  /** La línea en pantalla: centro y tamaño en fracciones del video. */
+  box: { x: number; y: number; width: number; height: number } | null
+  onMove: (pos: Point) => void
+  onMoveEnd: (before: Point | undefined) => void
+  /** La línea en pantalla tiene sitio propio. */
+  own: boolean
+  /** Lo que movió el último arrastre, mientras se puede cambiar de idea. */
+  dragged: 'all' | 'one' | null
+  onOnlyThis: () => void
+  onGeneral: () => void
+  onKeep: () => void
 }
 
 const fontUrl = (file: string) => new URL(`/fonts/${file}`, 'app://subsub').href
@@ -36,8 +56,8 @@ async function repaint(instance: JASSUB, video: HTMLVideoElement) {
 
 /** Video con los subtítulos dibujados por libass, el mismo motor que usa la exportación. */
 export function Preview(props: Props) {
-  const { videoRef, videoUrl, ass, time, duration, playing, onToggle, onSeek, onPlaying, onError, media, style, onMargin } = props
-  const [zone, setZone] = useState<Zone | ''>(() => (localStorage.getItem('zone') as Zone | null) ?? '')
+  const { videoRef, videoUrl, ass, time, duration, playing, onToggle, onSeek, onPlaying, onError, media, style } = props
+  const { zone, onZone, box, onMove } = props
   const stage = useRef<HTMLDivElement>(null)
   /** Dónde queda el video dentro del recuadro negro. */
   const [frame, setFrame] = useState({ left: 0, top: 0, width: 0, height: 0 })
@@ -55,7 +75,53 @@ export function Preview(props: Props) {
     return () => observer.disconnect()
   }, [media])
   const area = zone ? ZONES[zone] : null
-  const covered = area && style.position !== 'middle' && style.margin < area[style.position]
+  // Sin sitio propio basta con el margen; arrastrado, se compara su recuadro.
+  const placed = box && (props.own || style.pos)
+  const covered =
+    area &&
+    (placed
+      ? box.y + box.height / 2 > 1 - area.bottom / 100 || box.y - box.height / 2 < area.top / 100
+      : style.position !== 'middle' && style.margin < area[style.position])
+  const uncover = () => {
+    if (!area) return
+    if (!placed) return props.onMargin(area[style.position as 'top' | 'bottom'] + 1)
+    const y = Math.max(area.top / 100 + box.height / 2, Math.min(box.y, 1 - area.bottom / 100 - box.height / 2))
+    onMove({ x: box.x, y })
+  }
+
+  const clamp = (n: number) => Math.round(Math.max(0.02, Math.min(0.98, n)) * 1000) / 1000
+  /** Arrastrar el subtítulo; un clic sin mover sigue pausando el video. */
+  const grab = (event: ReactPointerEvent) => {
+    if (!box || event.button !== 0) return
+    event.preventDefault()
+    const from = { x: event.clientX, y: event.clientY }
+    const origin = { x: box.x, y: box.y }
+    const before = style.pos
+    let moving = false
+    const move = (e: PointerEvent) => {
+      if (!moving && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 4) return
+      if (!moving && playing) onToggle()
+      moving = true
+      let x = origin.x + (e.clientX - from.x) / frame.width
+      // Se pega al centro.
+      if (Math.abs(x - 0.5) * frame.width < 8) x = 0.5
+      onMove({ x: clamp(x), y: clamp(origin.y + (e.clientY - from.y) / frame.height) })
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      if (moving) props.onMoveEnd(before)
+      else onToggle()
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+  const nudge = (event: ReactKeyboardEvent) => {
+    const step = { ArrowLeft: [-0.01, 0], ArrowRight: [0.01, 0], ArrowUp: [0, -0.01], ArrowDown: [0, 0.01] }[event.key]
+    if (!step || !box) return
+    event.preventDefault()
+    onMove({ x: clamp(box.x + step[0]), y: clamp(box.y + step[1]) })
+  }
   const renderer = useRef<JASSUB | null>(null)
   const track = useRef(ass)
   track.current = ass
@@ -116,10 +182,45 @@ export function Preview(props: Props) {
             <i style={{ top: `${area.top}%`, bottom: `${area.bottom}%`, right: 0, width: `${area.right}%` }} />
           </div>
         )}
+        {box && frame.width > 0 && (
+          <div
+            className="grab"
+            role="button"
+            tabIndex={0}
+            aria-label="Subtítulo: arrástralo o usa las flechas para moverlo"
+            title="Arrastra para mover el subtítulo"
+            style={{
+              left: frame.left + (box.x - box.width / 2) * frame.width - 6,
+              top: frame.top + (box.y - box.height / 2) * frame.height - 4,
+              width: box.width * frame.width + 12,
+              height: box.height * frame.height + 8
+            }}
+            onPointerDown={grab}
+            onKeyDown={nudge}
+          />
+        )}
+        {props.dragged && (
+          <div className="moved" role="status">
+            {props.dragged === 'all' ? (
+              <>
+                Se movieron todas las líneas.
+                <button onClick={props.onOnlyThis}>Solo esta</button>
+              </>
+            ) : (
+              <>
+                Se movió solo esta línea.
+                <button onClick={props.onGeneral}>Volver a su sitio</button>
+              </>
+            )}
+            <button className="primary" onClick={props.onKeep}>
+              Listo
+            </button>
+          </div>
+        )}
         {covered && (
           <div className="covered">
             {zone} taparía el subtítulo.
-            <button onClick={() => onMargin(area[style.position as 'top' | 'bottom'] + 1)}>Moverlo</button>
+            <button onClick={uncover}>Moverlo</button>
           </div>
         )}
       </div>
@@ -135,10 +236,7 @@ export function Preview(props: Props) {
           aria-label="Zonas seguras"
           title="Muestra lo que tapan los botones de cada red (aproximado)"
           value={zone}
-          onChange={(e) => {
-            setZone(e.target.value as Zone | '')
-            localStorage.setItem('zone', e.target.value)
-          }}
+          onChange={(e) => onZone(e.target.value as Zone | '')}
         >
           <option value="">Sin zonas</option>
           {Object.keys(ZONES).map((name) => (

@@ -1,6 +1,6 @@
 // Lo que la app recuerda de la persona entre videos.
 import { PRESETS } from '../../shared/styles'
-import type { Correction, SubtitleStyle } from '../../shared/types'
+import type { Correction, Destination, Display, ExportKind, Resolution, SubtitleStyle } from '../../shared/types'
 
 export interface NamedStyle {
   name: string
@@ -29,3 +29,14 @@ export function remember(correction: Correction): void {
   const others = corrections().filter((c) => c.from.toLowerCase() !== correction.from.toLowerCase())
   saveCorrections([...others, correction])
 }
+
+export interface ExportChoice {
+  kinds: ExportKind[]
+  versions: Display[]
+  resolution: Resolution
+  cut: boolean
+}
+
+// Cada destino recuerda su propia forma de exportar.
+export const lastExport = (destination?: Destination) => read<ExportChoice | undefined>(`export:${destination ?? ''}`, undefined)
+export const rememberExport = (destination: Destination | undefined, choice: ExportChoice) => write(`export:${destination ?? ''}`, choice)
