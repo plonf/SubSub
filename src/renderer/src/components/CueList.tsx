@@ -109,6 +109,14 @@ export function CueList(props: Props) {
           <li
             key={cue.id}
             data-selected={open}
+            // Con Tab se llega a la línea elegida y con las flechas se recorre la lista.
+            tabIndex={open || (!selected && i === 0) ? 0 : -1}
+            aria-current={open || undefined}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.target !== e.currentTarget) return
+              e.preventDefault()
+              e.currentTarget.querySelector('textarea')?.focus()
+            }}
             className={`${open ? 'selected' : ''} ${active === cue.id ? 'active' : ''} ${found.length ? 'doubt' : ''}`}
             onClick={() => !open && props.onSelect(cue)}
             onContextMenu={(e) => {
@@ -169,7 +177,7 @@ export function CueList(props: Props) {
                         }}
                         onKeyDown={(e) => {
                           // Enter pasa a la siguiente; con Mayús escribe un salto de línea.
-                          if (e.key !== 'Enter' || e.shiftKey) return
+                          if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey) return
                           e.preventDefault()
                           e.currentTarget.blur()
                           const next = cues[i + 1]

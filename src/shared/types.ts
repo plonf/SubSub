@@ -279,6 +279,32 @@ export interface Update {
 
 export const PEAK_SECONDS = 0.02
 
+export type Tool = 'replace' | 'cuts' | 'script' | 'clips' | 'publish' | 'vertical' | 'speakers' | 'logo' | 'cover'
+
+/** Lo que se puede pedir desde el menú del sistema o el teclado. */
+export type Command =
+  | 'open'
+  | 'home'
+  | 'export'
+  | 'quick-export'
+  | 'settings'
+  | 'help'
+  | 'update'
+  | 'undo'
+  | 'redo'
+  | 'find'
+  | 'confirm'
+  | 'listen'
+  | 'previous'
+  | 'next'
+  | 'start-here'
+  | 'end-here'
+  | 'split'
+  | 'merge'
+  | 'delete'
+  | `tool:${Exclude<Tool, 'replace'>}`
+  | `translate:${Language}`
+
 export interface Api {
   getSettings(): Promise<PublicSettings>
   saveSettings(update: SettingsUpdate): Promise<PublicSettings>
@@ -312,4 +338,7 @@ export interface Api {
   previewCover(project: Project, cover: CoverOptions): Promise<string>
   saveCover(project: Project, cover: CoverOptions): Promise<string | null>
   onProgress(listener: (progress: Progress) => void): () => void
+  onCommand(listener: (command: Command) => void): () => void
+  /** El menú del sistema solo activa lo que se puede hacer en la pantalla actual. */
+  setEditing(editing: boolean): void
 }

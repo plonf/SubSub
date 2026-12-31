@@ -29,8 +29,9 @@ import { allIssues, shownText } from '../../../shared/checks'
 import { findCuts } from '../../../shared/cuts'
 import { countMatches, replaceAll } from '../../../shared/replace'
 import { maxCharsPerLine, round, wrapText } from '../../../shared/segment'
-import type { Clip, Correction, Cue, Display, ExportRequest, Language, LoadedProject, Point, Project, PublicSettings } from '../../../shared/types'
+import type { Clip, Command, Correction, Cue, Display, ExportRequest, Language, LoadedProject, Point, Project, PublicSettings, Tool } from '../../../shared/types'
 import type { Run } from '../App'
+import { dispatch, useCommands } from '../commands'
 import { mergeCues, newId, redistribute, retime, splitCue, splitLong } from '../edit'
 import { lastExport, rememberExport, remember } from '../prefs'
 import { applyProfile, profileOf, type Profile } from '../profiles'
@@ -58,8 +59,6 @@ interface Props {
   onOpenFiles: (files: File[]) => void
   onSettingsSaved: (settings: PublicSettings) => void
 }
-
-type Tool = 'replace' | 'cuts' | 'script' | 'clips' | 'publish' | 'vertical' | 'speakers' | 'logo' | 'cover'
 
 interface History {
   past: Project[]
@@ -166,21 +165,29 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       // Con una ventana o un menú abierto, los atajos no deben actuar por detrás.
       const target = e.target as HTMLElement
       if (document.querySelector('dialog[open]') || target.closest('[role=menu]')) return
-      if (reviewing && !e.ctrlKey && !e.metaKey && reviewKey(e)) return
+      if (reviewing && !e.ctrlKey && !e.metaKey && !e.altKey && reviewKey(e)) return
       const typing = target.matches('input:not([type=range]):not([type=checkbox]), textarea, select')
+      const mod = e.ctrlKey || e.metaKey
       const letter = e.key.toLowerCase()
-      if ((e.ctrlKey || e.metaKey) && letter === 'e') {
+      const run = (command: Command) => {
         e.preventDefault()
-        void quickExport()
-      } else if ((e.ctrlKey || e.metaKey) && letter === 'f') {
-        e.preventDefault()
-        setTool('replace')
-      } else if (e.ctrlKey || e.metaKey) {
-        if (typing || (letter !== 'z' && letter !== 'y')) return
-        e.preventDefault()
-        if (letter === 'y' || e.shiftKey) redo()
-        else undo()
-      } else if (e.code === 'Space' && !typing && !target.matches('button:focus-visible')) {
+        dispatch(command, 'key')
+      }
+
+      if (e.code === 'Space' && (MAC ? e.altKey : e.ctrlKey)) run('listen')
+      else if (mod && letter === 'e') run(e.shiftKey ? 'export' : 'quick-export')
+      else if (mod && letter === 'f') run('find')
+      else if (mod && letter === 'enter') run('confirm')
+      else if (mod) {
+        // Dentro de un campo, deshacer es cosa del campo.
+        if (!typing && (letter === 'z' || letter === 'y')) run(letter === 'y' || e.shiftKey ? 'redo' : 'undo')
+      } else if (typing || e.altKey) return
+      else if (letter === 'i') run('start-here')
+      else if (letter === 'o') run('end-here')
+      // Las flechas ya tienen su uso en controles, pestañas y la barra de posición.
+      else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !target.matches('input, [role=tab]')) {
+        run(e.key === 'ArrowUp' ? 'previous' : 'next')
+      } else if (e.code === 'Space' && !target.matches('button:focus-visible')) {
         e.preventDefault()
         // Si no, el espacio volvería a pulsar el último botón usado.
         target.blur()
@@ -189,6 +196,62 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
+  })
+
+  const openTool = (name: Tool) => {
+    video.current?.pause()
+    setTool(name)
+  }
+
+  const step = (by: number) => {
+    const at = project.cues.findIndex((c) => c.id === selected)
+    const next = project.cues[at < 0 ? 0 : at + by]
+    if (!next) return
+    select(next)
+    // Quien recorre la lista con el teclado sigue en ella.
+    if (document.activeElement?.closest('.cues')) requestAnimationFrame(() => document.querySelector<HTMLElement>('.cues > li.selected')?.focus())
+  }
+
+  const splitAt = (cue: Cue, cursor: number | null) => {
+    const parts = splitCue(cue, cursor)
+    if (parts) setCues(project.cues.flatMap((c) => (c.id === cue.id ? parts : [c])))
+  }
+  const mergeNext = (cue: Cue) => {
+    const i = project.cues.findIndex((c) => c.id === cue.id)
+    if (project.cues[i + 1]) setCues([...project.cues.slice(0, i), mergeCues(cue, project.cues[i + 1]), ...project.cues.slice(i + 2)])
+  }
+
+  useCommands((command) => {
+    const cue = project.cues.find((c) => c.id === selected)
+    const field = document.activeElement
+    const typing = field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type === 'text')
+    if (command.startsWith('tool:')) openTool(command.slice(5) as Tool)
+    else if (command.startsWith('translate:')) {
+      if (settings.hasAnthropicKey) void translate(command.slice(10) as Language)
+      else onSettings()
+    } else if (command === 'undo' || command === 'redo') {
+      if (typing) document.execCommand(command)
+      else if (command === 'undo') undo()
+      else redo()
+    } else if (command === 'home') onClose()
+    else if (command === 'export') setExporting(true)
+    else if (command === 'quick-export') void quickExport()
+    else if (command === 'find') openTool('replace')
+    else if (command === 'previous') step(-1)
+    else if (command === 'next') step(1)
+    else if (command === 'start-here' || command === 'end-here' || command === 'listen' || command === 'confirm') {
+      if (!cue) return true
+      if (command === 'listen') listen(cue)
+      else if (command === 'confirm') confirmCue(cue)
+      else replace(command === 'start-here' ? retime(cue, time, cue.end, duration) : retime(cue, cue.start, time, duration))
+    } else if (command === 'split') {
+      if (cue) splitAt(cue, field instanceof HTMLTextAreaElement ? field.selectionStart : null)
+    } else if (command === 'merge') {
+      if (cue) mergeNext(cue)
+    } else if (command === 'delete') {
+      if (cue) setCues(project.cues.filter((c) => c.id !== cue.id))
+    } else return false
+    return true
   })
 
   /** En la revisión bastan dos teclas: Intro da por buena la línea y espacio la oye desde el principio. */
@@ -444,14 +507,11 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
               icon,
               hint,
               separator,
-              onSelect: () => {
-                video.current?.pause()
-                setTool(name)
-              }
+              onSelect: () => openTool(name)
             }))
           ]}
         />
-        <MenuButton
+        {!MAC && <MenuButton
           compact
           label="Ajustes y ayuda"
           icon={<Ellipsis />}
@@ -460,7 +520,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
             { label: 'Ajustes…', icon: <Settings />, hint: `${MOD},`, onSelect: onSettings },
             { label: 'Ayuda', icon: <CircleHelp />, onSelect: onHelp }
           ]}
-        />
+        />}
         {quick && (
           <button
             className="icon"
@@ -560,14 +620,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           onTimes={(cue, start, end) => replace(retime(cue, start, end, duration))}
           onStart={(cue) => replace(retime(cue, time, cue.end, duration))}
           onEnd={(cue) => replace(retime(cue, cue.start, time, duration))}
-          onSplit={(cue, cursor) => {
-            const parts = splitCue(cue, cursor)
-            if (parts) setCues(project.cues.flatMap((c) => (c.id === cue.id ? parts : [c])))
-          }}
-          onMerge={(cue) => {
-            const i = project.cues.findIndex((c) => c.id === cue.id)
-            setCues([...project.cues.slice(0, i), mergeCues(cue, project.cues[i + 1]), ...project.cues.slice(i + 2)])
-          }}
+          onSplit={splitAt}
+          onMerge={mergeNext}
           onDelete={(cue) => setCues(project.cues.filter((c) => c.id !== cue.id))}
         />
         {learned && (

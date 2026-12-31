@@ -1,6 +1,6 @@
 import { Download, Film, Languages, ListChecks, Palette } from 'lucide-react'
 import { useState } from 'react'
-import { Actions, Dialog, MOD } from '../ui'
+import { Actions, Dialog, MAC, MOD } from '../ui'
 
 const STEPS = [
   {
@@ -87,6 +87,19 @@ const FEATURES: [string, [string, string][]][] = [
       ['Enter', 'Pasa a la línea siguiente; con Mayús escribe un salto de línea.'],
       [`${MOD}Z / ${MOD}Mayús+Z`, 'Deshacer y rehacer.'],
       [`${MOD}E`, 'Exportar como la última vez.']
+    ]
+  ],
+  [
+    'Atajos de teclado',
+    [
+      ['Espacio', 'Reproducir o pausar.'],
+      ['↑ / ↓', 'Línea anterior o siguiente.'],
+      ['I / O', 'La línea empieza o termina en este punto.'],
+      [`${MOD}Intro`, 'Está bien: pasa a la siguiente dudosa.'],
+      [MAC ? '⌥Espacio' : 'Ctrl+Espacio', 'Oír la línea.'],
+      [`${MOD}O`, 'Abrir un video.'],
+      [`${MOD}E`, 'Exportar como la última vez.'],
+      [`${MOD},`, 'Ajustes.']
     ]
   ]
 ]

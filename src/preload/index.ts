@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { Api, Progress } from '../shared/types'
+import type { Api, Command, Progress } from '../shared/types'
 
 const call = async (channel: string, ...args: unknown[]): Promise<any> => {
   try {
@@ -42,7 +42,13 @@ const api: Api = {
     const handler = (_e: unknown, progress: Progress) => listener(progress)
     ipcRenderer.on('progress', handler)
     return () => ipcRenderer.removeListener('progress', handler)
-  }
+  },
+  onCommand: (listener) => {
+    const handler = (_e: unknown, command: Command) => listener(command)
+    ipcRenderer.on('command', handler)
+    return () => ipcRenderer.removeListener('command', handler)
+  },
+  setEditing: (editing) => ipcRenderer.send('menu:editing', editing)
 }
 
 contextBridge.exposeInMainWorld('api', api)

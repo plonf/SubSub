@@ -1,5 +1,6 @@
 import { CircleCheck, Info, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { dispatch, useCommands } from './commands'
 import type { LoadedProject, Progress, PublicSettings, Update } from '../../shared/types'
 import { Editor } from './components/Editor'
 import { Help } from './components/Help'
@@ -35,6 +36,8 @@ export function App() {
   const [label, setLabel] = useState('')
   const [update, setUpdate] = useState<Update | null>(null)
   const [incoming, setIncoming] = useState<File[]>([])
+  /** Se pidió abrir un video desde otra pantalla. */
+  const [wantsOpen, setWantsOpen] = useState(false)
 
   const closeHelp = () => {
     localStorage.setItem('tutorialSeen', '1')
@@ -93,6 +96,43 @@ export function App() {
     if (warnings.length) notify(warnings)
   }
 
+  useEffect(() => window.api.onCommand((command) => dispatch(command, 'menu')), [])
+  useEffect(() => window.api.setEditing(!!loaded), [!!loaded])
+  useCommands((command) => {
+    if (command === 'open') {
+      setLoaded(null)
+      setWantsOpen(true)
+    } else if (command === 'settings') setShowSettings(true)
+    else if (command === 'help') setHelp('asked')
+    else if (command === 'update') void checkUpdate()
+    else return false
+    return true
+  })
+
+  async function checkUpdate() {
+    try {
+      const found = await window.api.checkUpdate()
+      setUpdate(found)
+      if (!found) notify(['Tienes la última versión.'], 'success')
+      else if (loaded) notify([`Hay una versión nueva (${found.version}). Vuelve a Inicio para instalarla.`])
+    } catch (error) {
+      setMessage(notice([(error as Error).message], 'error'))
+    }
+  }
+
+  // Los mismos atajos sirven en cualquier pantalla.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return
+      const command = e.key.toLowerCase() === 'o' ? 'open' : e.key === ',' ? 'settings' : null
+      if (!command) return
+      e.preventDefault()
+      dispatch(command, 'key')
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+
   if (!settings) return null
   return (
     <>
@@ -122,6 +162,8 @@ export function App() {
           notify={notify}
           incoming={incoming}
           onIncoming={() => setIncoming([])}
+          wantsOpen={wantsOpen}
+          onOpened={() => setWantsOpen(false)}
         />
       )}
 

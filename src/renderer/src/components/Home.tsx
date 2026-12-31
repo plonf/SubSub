@@ -29,6 +29,9 @@ interface Props {
   /** Videos soltados sobre el editor, que hay que abrir aquí. */
   incoming: File[]
   onIncoming: () => void
+  /** Abrir el selector de videos apenas se pueda. */
+  wantsOpen: boolean
+  onOpened: () => void
 }
 
 const LANGUAGES: { value: SpokenLanguage; name: string; help: string }[] = [
@@ -44,7 +47,7 @@ function downloadSize(language: SpokenLanguage, ready: SpokenLanguage[]): string
   return language === 'en' ? '480 MB' : '490 MB'
 }
 
-export function Home({ settings, run, open, onSettings, onHelp, notify, incoming, onIncoming }: Props) {
+export function Home({ settings, run, open, onSettings, onHelp, notify, incoming, onIncoming, wantsOpen, onOpened }: Props) {
   const [videos, setVideos] = useState<OpenedVideo[]>([])
   const video = videos[0]
   const queued = videos.length > 1
@@ -94,6 +97,12 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
     onIncoming()
     void openFiles(incoming)
   }, [incoming])
+
+  useEffect(() => {
+    if (!wantsOpen) return
+    onOpened()
+    void choose(() => window.api.chooseVideos())
+  }, [wantsOpen])
 
   const drop = (event: DragEvent) => {
     event.preventDefault()

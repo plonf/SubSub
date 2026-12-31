@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerSaveBlocker, shell } from 'electron'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
@@ -7,11 +7,12 @@ import { toAss } from '../shared/ass'
 import { findCuts, retimed, slice, stripFillers } from '../shared/cuts'
 import { view } from '../shared/reframe'
 import { parseSubtitles, toPlainText, toSrt, toTimedText, toVtt } from '../shared/srt'
-import type { Clip, CoverOptions, ExportRequest, Language, OpenedVideo, Progress, Project, Resolution, SubtitleStyle, TranscribeOptions } from '../shared/types'
+import type { Clip, Command, CoverOptions, ExportRequest, Language, OpenedVideo, Progress, Project, Resolution, SubtitleStyle, TranscribeOptions } from '../shared/types'
 import { findFraming } from './faces'
 import { burn, cover, playable, probe, thumbnail } from './ffmpeg'
 import { publishTexts, suggestClips, type LlmContext } from './llm'
 import { addThumbnail, findSpeakers, importProject, processVideo, translate } from './pipeline'
+import { setMenu } from './menu'
 import { logoFile } from './paths'
 import { handleProtocol, ORIGIN, registerMedia, registerScheme } from './protocol'
 import { selfTest } from './selftest'
@@ -421,48 +422,15 @@ function registerIpc(): void {
   ipcMain.handle('shell:show', (_e, path: string) => shell.showItemInFolder(path))
 }
 
-/** El menú por defecto está en inglés y Ctrl+R recargaría la app, perdiendo el historial de deshacer. */
-function setMenu(): void {
-  if (process.platform !== 'darwin') return Menu.setApplicationMenu(null)
-  // En Mac hace falta para copiar, pegar y salir.
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      {
-        label: 'SubSub',
-        submenu: [
-          { role: 'about', label: 'Acerca de SubSub' },
-          { type: 'separator' },
-          { role: 'hide', label: 'Ocultar SubSub' },
-          { role: 'hideOthers', label: 'Ocultar otros' },
-          { role: 'unhide', label: 'Mostrar todo' },
-          { type: 'separator' },
-          { role: 'quit', label: 'Salir de SubSub' }
-        ]
-      },
-      {
-        label: 'Edición',
-        submenu: [
-          { role: 'undo', label: 'Deshacer' },
-          { role: 'redo', label: 'Rehacer' },
-          { type: 'separator' },
-          { role: 'cut', label: 'Cortar' },
-          { role: 'copy', label: 'Copiar' },
-          { role: 'paste', label: 'Pegar' },
-          { role: 'selectAll', label: 'Seleccionar todo' }
-        ]
-      },
-      {
-        label: 'Ventana',
-        submenu: [
-          { role: 'minimize', label: 'Minimizar' },
-          { role: 'zoom', label: 'Zoom' },
-          { role: 'togglefullscreen', label: 'Pantalla completa' },
-          { role: 'close', label: 'Cerrar ventana' }
-        ]
-      }
-    ])
-  )
-}
+const sendCommand = (command: Command) => window?.webContents.send('command', command)
+
+/** Colores de los botones de la ventana en Windows, iguales a la barra de la app. */
+const overlay = () => ({
+  color: nativeTheme.shouldUseDarkColors ? '#1f2126' : '#ffffff',
+  symbolColor: nativeTheme.shouldUseDarkColors ? '#f2f3f5' : '#1b1c1f',
+  // Deja ver la línea que separa la barra.
+  height: 47
+})
 
 function createWindow(): void {
   window = new BrowserWindow({
@@ -472,6 +440,10 @@ function createWindow(): void {
     minHeight: 680,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#17181c' : '#f5f5f7',
     title: 'SubSub',
+    // La barra de la app hace de barra de título; los botones de la ventana siguen siendo los del sistema.
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 17 } }
+      : { titleBarStyle: 'hidden' as const, titleBarOverlay: overlay() }),
     webPreferences: { preload: join(here, '../preload/index.cjs'), sandbox: true, contextIsolation: true }
   })
   // La app nunca navega fuera de sí misma ni abre ventanas.
@@ -528,7 +500,12 @@ app.whenReady().then(async () => {
   void store.trimCache().catch(() => {})
   handleProtocol(join(here, '../renderer'))
   registerIpc()
-  setMenu()
+  setMenu(false, sendCommand)
+  ipcMain.on('menu:editing', (_e, editing: boolean) => setMenu(editing, sendCommand))
+  nativeTheme.on('updated', () => {
+    if (process.platform !== 'darwin') window?.setTitleBarOverlay(overlay())
+    window?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#17181c' : '#f5f5f7')
+  })
   createWindow()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
 })
