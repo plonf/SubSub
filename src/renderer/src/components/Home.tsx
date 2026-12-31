@@ -139,7 +139,10 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
   const start = async () => {
     if (!video) return
     if (!(await replaceExisting())) return
-    const result = await run(() => window.api.process(video, options()))
+    const result = await run((label) => {
+      label(video.name, video.thumbnail)
+      return window.api.process(video, options())
+    })
     if (!result) return
     await adapt(result)
     await open(result.project.id, result.warnings, true)
@@ -153,7 +156,7 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
       const notes: string[] = []
       let done = 0
       for (const [i, next] of pending.entries()) {
-        label(`Video ${i + 1} de ${pending.length}: ${next.name}`)
+        label(`Video ${i + 1} de ${pending.length}: ${next.name}`, next.thumbnail)
         try {
           const result = await window.api.process(next, chosen)
           await adapt(result)

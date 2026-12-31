@@ -17,6 +17,8 @@ interface Props {
 }
 
 const HEIGHT = 96
+/** Carriles de arriba abajo: la regla, los subtítulos y la onda del sonido, sin pisarse. */
+const WAVE = { top: 58, height: 36 }
 
 /** A esta distancia, en píxeles, un borde se pega al punto cercano. */
 const SNAP = 8
@@ -99,8 +101,8 @@ export function Timeline({ cues, peaks, duration, time, playing, selected, onSel
       const to = Math.max(from + 1, Math.floor((view.left + x + 1) / zoom / PEAK_SECONDS))
       let max = 0
       for (let i = from; i < to && i < peaks.length; i++) max = Math.max(max, peaks[i])
-      const h = max * (HEIGHT - 24)
-      if (h > 0) g.fillRect(x, (HEIGHT - h) / 2 + 8, 1, h)
+      const h = max * WAVE.height
+      if (h > 0) g.fillRect(x, WAVE.top + (WAVE.height - h) / 2, 1, h)
     }
     g.fillStyle = css.getPropertyValue('--muted')
     g.font = `11px ${css.fontFamily}`

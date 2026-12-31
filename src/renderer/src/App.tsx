@@ -3,14 +3,33 @@ import { useEffect, useRef, useState } from 'react'
 import { dispatch, useCommands } from './commands'
 import type { LoadedProject, Progress, PublicSettings, Update } from '../../shared/types'
 import { Editor } from './components/Editor'
+import { ExportStatus, type ExportState } from './components/ExportStatus'
 import { Help } from './components/Help'
 import { Home } from './components/Home'
 import { SettingsDialog } from './components/SettingsDialog'
 import { Success } from './components/Success'
 import { Actions, Asker, Dialog, plural } from './ui'
 
-/** `label` añade una línea al aviso de progreso, por ejemplo qué video de la cola va. */
-export type Run = <T>(work: (label: (text: string) => void) => Promise<T>) => Promise<T | undefined>
+/** `label` añade al aviso de progreso de qué video se trata. */
+export type Run = <T>(work: (label: (text: string, picture?: string) => void) => Promise<T>) => Promise<T | undefined>
+
+/**
+ * Exporta sin bloquear la app. Devuelve el archivo creado y si el avance se mostró aparte;
+ * null si no se guardó nada. `done` es lo que se anuncia al terminar.
+ */
+export type Export = (work: () => Promise<string | null>, done: string) => Promise<{ path: string; background: boolean } | null>
+
+/** Calcula cuánto falta con el ritmo de la etapa actual. */
+function useRemaining(progress: Progress | null | undefined): string {
+  const stage = useRef({ name: '', since: 0, from: 0 })
+  if (progress?.value == null) return ''
+  if (stage.current.name !== progress.stage) stage.current = { name: progress.stage, since: Date.now(), from: progress.value }
+  const { since, from } = stage.current
+  const elapsed = (Date.now() - since) / 1000
+  if (elapsed <= 3 || progress.value <= from) return ''
+  const left = (elapsed / (progress.value - from)) * (1 - progress.value)
+  return left > 90 ? `faltan unos ${Math.round(left / 60)} min` : `faltan unos ${Math.max(1, Math.round(left))} s`
+}
 
 interface Notice {
   kind: 'error' | 'success' | 'info'
@@ -33,7 +52,10 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [help, setHelp] = useState<'first' | 'asked' | null>(() => (localStorage.getItem('tutorialSeen') ? null : 'first'))
   const [ready, setReady] = useState('')
-  const [label, setLabel] = useState('')
+  const [label, setLabel] = useState<{ text: string; picture?: string }>({ text: '' })
+  const [exported, setExported] = useState<{ progress: Progress } | { path: string; done: string } | null>(null)
+  /** La exportación en curso; `started` cuando ya muestra su avance. */
+  const exporting = useRef<{ started: boolean } | null>(null)
   const [update, setUpdate] = useState<Update | null>(null)
   const [incoming, setIncoming] = useState<File[]>([])
   /** Se pidió abrir un video desde otra pantalla. */
@@ -56,27 +78,26 @@ export function App() {
     return window.api.onProgress(setProgress)
   }, [])
 
-  // Tiempo restante, calculado con el ritmo de la etapa actual.
-  const stage = useRef({ name: '', since: 0, from: 0 })
-  let remaining = ''
-  if (progress?.value != null) {
-    if (stage.current.name !== progress.stage) stage.current = { name: progress.stage, since: Date.now(), from: progress.value }
-    const { since, from } = stage.current
-    const elapsed = (Date.now() - since) / 1000
-    if (elapsed > 3 && progress.value > from) {
-      const left = (elapsed / (progress.value - from)) * (1 - progress.value)
-      remaining = left > 90 ? `faltan unos ${Math.round(left / 60)} min` : `faltan unos ${Math.max(1, Math.round(left))} s`
-    }
-  }
+  useEffect(
+    () =>
+      window.api.onExportProgress((progress) => {
+        if (!exporting.current) return
+        exporting.current.started = true
+        setExported({ progress })
+      }),
+    []
+  )
+  const remaining = useRemaining(progress)
+  const exportRemaining = useRemaining(exported && 'progress' in exported ? exported.progress : null)
 
   /** Ejecuta un trabajo largo mostrando el avance y los errores. */
   const run: Run = async (work) => {
     setBusy(true)
     setProgress(null)
     setMessage(null)
-    setLabel('')
+    setLabel({ text: '' })
     try {
-      return await work(setLabel)
+      return await work((text, picture) => setLabel({ text, picture }))
     } catch (error) {
       const text = (error as Error).message
       if (text !== 'CANCELADO') setMessage(notice([text], 'error'))
@@ -84,6 +105,27 @@ export function App() {
     } finally {
       setBusy(false)
       void window.api.getSettings().then(setSettings)
+    }
+  }
+
+  const runExport: Export = async (work, done) => {
+    if (exporting.current) {
+      setMessage(notice(['Ya se está exportando. Espera a que termine o cancélalo.'], 'info'))
+      return null
+    }
+    const job = (exporting.current = { started: false })
+    setMessage(null)
+    try {
+      const path = await work()
+      if (job.started) setExported(path ? { path, done } : null)
+      return path ? { path, background: job.started } : null
+    } catch (error) {
+      setExported(null)
+      const text = (error as Error).message
+      if (text !== 'CANCELADO') setMessage(notice([text], 'error'))
+      return null
+    } finally {
+      exporting.current = null
     }
   }
 
@@ -142,6 +184,8 @@ export function App() {
           loaded={loaded}
           settings={settings}
           run={run}
+          onExport={runExport}
+          exporting={!!exported && 'progress' in exported}
           onClose={() => setLoaded(null)}
           onSettings={() => setShowSettings(true)}
           onHelp={() => setHelp('asked')}
@@ -187,6 +231,13 @@ export function App() {
           </button>
           <button onClick={() => setUpdate(null)}>Después</button>
         </div>
+      )}
+
+      {exported && (
+        <ExportStatus
+          state={'progress' in exported ? { ...exported, remaining: exportRemaining } : exported}
+          onClose={() => setExported(null)}
+        />
       )}
 
       {help && <Help firstTime={help === 'first'} onClose={closeHelp} />}
@@ -236,7 +287,8 @@ export function App() {
 
       {busy && (
         <Dialog title="Trabajando" onClose={() => {}} className="progress" locked hideTitle>
-          {label && <strong>{label}</strong>}
+          {label.picture && <img src={label.picture} alt="" />}
+          {label.text && <strong>{label.text}</strong>}
           <p role="status">{progress?.stage ?? 'Un momento…'}</p>
           <progress value={progress?.value ?? undefined} max={1} />
           {progress?.value != null && (

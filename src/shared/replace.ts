@@ -13,10 +13,33 @@ export function pattern(find: string): RegExp | null {
 const keepCase = (found: string, to: string) =>
   found[0] !== found[0].toLowerCase() && to === to.toLowerCase() ? to[0].toUpperCase() + to.slice(1) : to
 
-export function countMatches(cues: Cue[], find: string): number {
+export interface Match {
+  cueId: string
+  field: 'text' | 'translation'
+  /** Cuál es dentro de ese texto, contando desde cero. */
+  nth: number
+}
+
+export function findMatches(cues: Cue[], find: string): Match[] {
   const re = pattern(find)
-  if (!re) return 0
-  return cues.reduce((n, c) => n + (c.text.match(re)?.length ?? 0) + (c.translation?.match(re)?.length ?? 0), 0)
+  if (!re) return []
+  return cues.flatMap((c) =>
+    (['text', 'translation'] as const).flatMap((field) =>
+      Array.from(c[field]?.match(re) ?? [], (_, nth) => ({ cueId: c.id, field, nth }))
+    )
+  )
+}
+
+/** Cambia solo una de las coincidencias. */
+export function replaceOne(cues: Cue[], match: Match, find: string, to: string): Cue[] {
+  const re = pattern(find)
+  if (!re) return cues
+  return cues.map((cue) => {
+    const text = cue[match.field]
+    if (cue.id !== match.cueId || text === undefined) return cue
+    let n = 0
+    return { ...cue, [match.field]: text.replace(re, (found) => (n++ === match.nth ? keepCase(found, to) : found)) }
+  })
 }
 
 export function replaceAll(cues: Cue[], find: string, to: string): Cue[] {

@@ -1,7 +1,7 @@
 import { ArrowRightFromLine, ArrowRightToLine, Check, Combine, Ellipsis, Play, Smile, SquareSplitHorizontal, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { shownText } from '../../../shared/checks'
-import { learnable } from '../../../shared/replace'
+import { learnable, pattern, type Match } from '../../../shared/replace'
 import { LOW_CONFIDENCE } from '../../../shared/segment'
 import { suggestions } from '../../../shared/suggestions'
 import { EMOJIS } from '../../../shared/emoji'
@@ -34,6 +34,9 @@ interface Props {
   speakers?: Speaker[]
   /** Centros del encuadre vertical, si el video se está recortando. */
   sides?: { left: number; center: number; right: number }
+  /** Lo que se está buscando, para marcarlo, y en qué coincidencia se está. */
+  find?: string
+  match?: Match
 }
 
 interface TimeProps {
@@ -75,7 +78,29 @@ function Marked({ cue }: { cue: Cue }) {
   )
 }
 
-export function CueList(props: Props) {
+/** Marca lo buscado; `current` es la posición de la coincidencia en la que se está. */
+function Found({ text, find, current }: { text: string; find: string; current: number | null }) {
+  const re = pattern(find)
+  if (!re) return <>{text}</>
+  const parts: React.ReactNode[] = []
+  let from = 0
+  let n = 0
+  for (const found of text.matchAll(re)) {
+    parts.push(text.slice(from, found.index))
+    parts.push(
+      <mark key={n} className={n === current ? 'current' : ''}>
+        {found[0]}
+      </mark>
+    )
+    from = found.index + found[0].length
+    n++
+  }
+  parts.push(text.slice(from))
+  return <>{parts}</>
+}
+
+/** Se redibuja solo cuando cambia algo de la lista, no en cada cuadro del video. */
+export const CueList = memo(function CueList(props: Props) {
   const { cues, issues, display, selected, active, translated } = props
   const list = useRef<HTMLOListElement>(null)
   const cursor = useRef<number | null>(null)
@@ -206,6 +231,21 @@ export function CueList(props: Props) {
                     )
                   )
                 )}
+                {props.find?.trim() && (
+                  // El campo de texto no se puede marcar por dentro: se repite debajo.
+                  <p className="found">
+                    <Found text={cue.text} find={props.find} current={props.match?.cueId === cue.id && props.match.field === 'text' ? props.match.nth : null} />
+                    {cue.translation && (
+                      <em>
+                        <Found
+                          text={cue.translation}
+                          find={props.find}
+                          current={props.match?.cueId === cue.id && props.match.field === 'translation' ? props.match.nth : null}
+                        />
+                      </em>
+                    )}
+                  </p>
+                )}
                 {found.length > 0 && (
                   <ul className="issues">
                     {found.map((issue) => (
@@ -316,7 +356,17 @@ export function CueList(props: Props) {
               </>
             ) : (
               <p>
-                {display === 'translation' ? shownText(cue, display) : <Marked cue={cue} />}
+                {props.find?.trim() ? (
+                  <Found
+                    text={shownText(cue, display === 'translation' ? display : 'original')}
+                    find={props.find}
+                    current={props.match?.cueId === cue.id && (props.match.field === 'translation') === (display === 'translation') ? props.match.nth : null}
+                  />
+                ) : display === 'translation' ? (
+                  shownText(cue, display)
+                ) : (
+                  <Marked cue={cue} />
+                )}
                 {display === 'bilingual' && cue.translation && <em>{cue.translation}</em>}
               </p>
             )}
@@ -325,4 +375,4 @@ export function CueList(props: Props) {
       })}
     </ol>
   )
-}
+})

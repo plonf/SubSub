@@ -37,6 +37,10 @@ Para pasar un video horizontal a vertical: **Herramientas → Vertical automáti
 quien mueve la boca y, en la duda, a la cara más grande; en cada línea puedes forzar izquierda, centro
 o derecha.
 
+La exportación avanza en una esquina y mientras tanto puedes seguir trabajando. Los atajos están en
+**Ayuda** (Espacio, flechas, I / O, Ctrl o ⌘ con Intro, O, E y coma) y en Mac también en la barra de
+menús.
+
 En **Herramientas**: buscar y reemplazar, recortar silencios y muletillas, aplicar un guion, sacar
 clips, escribir los textos para publicar, dar un color a cada persona, poner el logo de tu canal y
 crear la portada con título. También puedes importar un SRT o VTT ya hecho, y activar los **emojis**

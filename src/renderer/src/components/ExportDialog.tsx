@@ -1,8 +1,8 @@
 import { Captions, Clapperboard, FolderOpen } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { rememberExport, type ExportChoice } from '../prefs'
 import type { Display, ExportKind, Project, Resolution, Span } from '../../../shared/types'
-import type { Run } from '../App'
+import type { Export } from '../App'
 import { Actions, Dialog, plural } from '../ui'
 import { Success } from './Success'
 
@@ -25,7 +25,9 @@ interface Props {
   project: Project
   cuts: Span[]
   pending: number
-  run: Run
+  onExport: Export
+  /** Ya hay una exportación avanzando. */
+  exporting: boolean
   /** Lo elegido la última vez, o lo que pide el destino. */
   initial?: ExportChoice
   onReview: () => void
@@ -38,7 +40,7 @@ export const exportSummary = (choice: ExportChoice) =>
 
 const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value])
 
-export function ExportDialog({ project, cuts, pending, run, initial, onReview, onClose }: Props) {
+export function ExportDialog({ project, cuts, pending, onExport, exporting, initial, onReview, onClose }: Props) {
   const [kinds, setKinds] = useState<ExportKind[]>(initial?.kinds ?? ['video'])
   const [versions, setVersions] = useState<Display[]>(() => {
     const usable = initial?.versions.filter((v) => v === 'original' || project.translationLanguage)
@@ -50,11 +52,23 @@ export function ExportDialog({ project, cuts, pending, run, initial, onReview, o
   const files = kinds.length * versions.length
   const [more, setMore] = useState(() => (initial?.kinds ?? []).some((k) => k !== 'video' && k !== 'srt'))
 
+  const [saving, setSaving] = useState(false)
+  const mine = useRef(false)
+  // En cuanto el video empieza a exportarse, la ventana se quita de en medio.
+  useEffect(() => {
+    if (exporting && mine.current) onClose()
+  }, [exporting])
+
   const save = async () => {
-    const path = await run(() => window.api.export({ kinds, versions, resolution, cut: cut && cuts.length > 0, project }))
-    if (!path) return
+    mine.current = true
+    setSaving(true)
+    const request = { kinds, versions, resolution, cut: cut && cuts.length > 0, project }
+    const result = await onExport(() => window.api.export(request), files > 1 ? `¡Listo! Se guardaron ${files} archivos.` : '¡Listo! Se guardó el video.')
+    mine.current = false
+    setSaving(false)
+    if (!result) return
     rememberExport(project.destination, { kinds, versions, resolution, cut })
-    setSaved(path)
+    if (!result.background) setSaved(result.path)
   }
 
   const check = (k: (typeof KINDS)[number]) => (
@@ -148,9 +162,10 @@ export function ExportDialog({ project, cuts, pending, run, initial, onReview, o
               Aplicar {plural(cuts.length, 'recorte', 'recortes')}
             </label>
           )}
+          {exporting && <p className="muted">Ya se está exportando. Espera a que termine o cancélalo abajo a la derecha.</p>}
           <Actions
             main={
-              <button className="primary" disabled={!files} onClick={() => void save()}>
+              <button className="primary" disabled={!files || saving || exporting} onClick={() => void save()}>
                 {files > 1 ? `Elegir carpeta (${files} archivos)…` : 'Guardar como…'}
               </button>
             }

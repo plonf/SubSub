@@ -1,5 +1,5 @@
 import { Check, X } from 'lucide-react'
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { FONTS, PRESETS } from '../../../shared/styles'
 import type { Animation, Destination, Display, Position, SubtitleStyle, Transition } from '../../../shared/types'
 import { myStyles, saveMyStyles } from '../prefs'
@@ -41,7 +41,7 @@ const WORDS: [string, number | null][] = [
   ['Frase', null]
 ]
 
-export function StylePanel(props: Props) {
+export const StylePanel = memo(function StylePanel(props: Props) {
   const { style, display, keywords, onChange, longLines } = props
   const set = <K extends keyof SubtitleStyle>(key: K, value: SubtitleStyle[K]) => onChange({ ...style, [key]: value }, `style-${key}`)
   const [mine, setMine] = useState(myStyles)
@@ -258,4 +258,4 @@ export function StylePanel(props: Props) {
       </div>
     </aside>
   )
-}
+})

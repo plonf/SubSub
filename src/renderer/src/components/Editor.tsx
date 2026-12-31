@@ -1,5 +1,7 @@
 import {
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   CircleHelp,
   Clapperboard,
   Download,
@@ -19,6 +21,7 @@ import {
   Undo2,
   Users,
   Wrench,
+  X,
   Zap
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -27,13 +30,14 @@ import { emojiFor, emojiPlace } from '../../../shared/emoji'
 import { cameraAt, canReframe, cropFraction, view } from '../../../shared/reframe'
 import { allIssues, shownText } from '../../../shared/checks'
 import { findCuts } from '../../../shared/cuts'
-import { countMatches, replaceAll } from '../../../shared/replace'
+import { findMatches, replaceAll, replaceOne } from '../../../shared/replace'
 import { maxCharsPerLine, round, wrapText } from '../../../shared/segment'
 import type { Clip, Command, Correction, Cue, Display, ExportRequest, Language, LoadedProject, Point, Project, PublicSettings, Tool } from '../../../shared/types'
-import type { Run } from '../App'
+import type { Export, Run } from '../App'
 import { dispatch, useCommands } from '../commands'
 import { mergeCues, newId, redistribute, retime, splitCue, splitLong } from '../edit'
 import { lastExport, rememberExport, remember } from '../prefs'
+import { useStable } from '../stable'
 import { applyProfile, profileOf, type Profile } from '../profiles'
 import { exportSummary } from './ExportDialog'
 import { Actions, ask, Dialog, MAC, MenuButton, MOD, plural } from '../ui'
@@ -51,6 +55,9 @@ interface Props {
   loaded: LoadedProject
   settings: PublicSettings
   run: Run
+  onExport: Export
+  /** Ya hay una exportación avanzando. */
+  exporting: boolean
   onClose: () => void
   onSettings: () => void
   onHelp: () => void
@@ -68,14 +75,14 @@ interface History {
   group: string
 }
 
-export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, notify, onOpenFiles, onSettingsSaved }: Props) {
+export function Editor({ loaded, settings, run, onExport, exporting, onClose, onSettings, onHelp, notify, onOpenFiles, onSettingsSaved }: Props) {
   const [history, setHistory] = useState<History>({ past: [], present: loaded.project, future: [], group: '' })
   const project = history.present
   const { duration } = project.media
   const [selected, setSelected] = useState<string | null>(project.cues[0]?.id ?? null)
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
-  const [exporting, setExporting] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [videoError, setVideoError] = useState('')
   /** Momento en que debe detenerse la reproducción de una sola línea. */
@@ -84,6 +91,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   const [tool, setTool] = useState<Tool | null>(null)
   const [find, setFind] = useState('')
   const [replacement, setReplacement] = useState('')
+  /** Coincidencia de la búsqueda en la que se está. */
+  const [found, setFound] = useState(0)
   const [keep, setKeep] = useState(false)
   const [learned, setLearned] = useState<Correction | null>(null)
   const [clips, setClips] = useState<(Clip & { chosen: boolean })[]>([])
@@ -234,7 +243,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       else if (command === 'undo') undo()
       else redo()
     } else if (command === 'home') onClose()
-    else if (command === 'export') setExporting(true)
+    else if (command === 'export') setChoosing(true)
     else if (command === 'quick-export') void quickExport()
     else if (command === 'find') openTool('replace')
     else if (command === 'previous') step(-1)
@@ -307,11 +316,15 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   const emoji = shownCue && code ? { code, ...emojiPlace(shownCue, shown) } : null
   const crop = project.reframe ? { x: cameraAt(project, time), width: cropFraction(project.media) } : null
   /** Dónde queda «izquierda» y «derecha» en este video. */
-  const sides = project.reframe && {
-    left: project.reframe.people[0] ?? 0.2,
-    center: 0.5,
-    right: project.reframe.people.length > 1 ? project.reframe.people.at(-1)! : 0.8
-  }
+  const sides = useMemo(
+    () =>
+      project.reframe && {
+        left: project.reframe.people[0] ?? 0.2,
+        center: 0.5,
+        right: project.reframe.people.length > 1 ? project.reframe.people.at(-1)! : 0.8
+      },
+    [project.reframe]
+  )
 
   const move = (pos: Point) => {
     if (!shownCue) return
@@ -356,7 +369,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
     (profile && { kinds: profile.kinds, versions: [project.display], resolution: profile.resolution, cut: true })
 
   const quickExport = async () => {
-    if (!quick) return setExporting(true)
+    if (!quick) return setChoosing(true)
     const versions = quick.versions.filter((v) => v === 'original' || project.translationLanguage)
     const request: ExportRequest = {
       ...quick,
@@ -365,11 +378,11 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       project,
       repeat: true
     }
-    const path = await run(() => window.api.export(request))
-    if (!path) return
-    rememberExport(project.destination, quick)
     const left = doubtful.length ? ` Quedaban ${plural(doubtful.length, 'línea', 'líneas')} por revisar.` : ''
-    notify([`Exportado: ${path.split(/[\\/]/).pop()}.${left}`], 'success', path)
+    const result = await onExport(() => window.api.export(request), `¡Listo!${left}`)
+    if (!result) return
+    rememberExport(project.destination, quick)
+    if (!result.background) notify([`Exportado: ${result.path.split(/[\\/]/).pop()}.${left}`], 'success', result.path)
   }
 
   const select = (cue: Cue) => {
@@ -433,19 +446,57 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   }
 
   const tooLong = (cue: Cue) => wrapText(shownText(cue, project.display), maxChars).length > 2
-  const matches = tool === 'replace' ? countMatches(project.cues, find) : 0
-  const replace_ = () => {
+  const matches = useMemo(() => (tool === 'replace' ? findMatches(project.cues, find) : []), [tool, project.cues, find])
+  const match = matches.length ? matches[Math.min(found, matches.length - 1)] : undefined
+  const goTo = (at: number) => {
+    if (!matches.length) return
+    const next = (at + matches.length) % matches.length
+    setFound(next)
+    const cue = project.cues.find((c) => c.id === matches[next].cueId)!
+    select(cue)
+  }
+  const learnReplacement = () => keep && replacement.trim() && remember({ from: find.trim(), to: replacement.trim() })
+  const replaceEvery = () => {
     setCues(replaceAll(project.cues, find, replacement))
-    if (keep && replacement.trim()) remember({ from: find.trim(), to: replacement.trim() })
+    learnReplacement()
+  }
+  const replaceThis = () => {
+    if (!match) return
+    setCues(replaceOne(project.cues, match, find, replacement))
+    learnReplacement()
   }
   const playClip = (clip: Clip) => {
     setTool(null)
     reopen.current = 'clips'
     listen({ id: '', text: '', words: [], doubts: [], start: clip.start, end: clip.end })
   }
-  const longLines = project.cues.filter(tooLong).length
+  const longLines = useMemo(() => project.cues.filter(tooLong).length, [project.cues, project.display, maxChars])
 
   const setDisplay = (display: Display) => commit({ ...project, display })
+
+  const onEditing = useStable(pause)
+  const onConfirm = useStable(confirmCue)
+  const onListen = useStable(listen)
+  const onSelect = useStable(select)
+  const onChange = useStable((cue: Cue) => {
+    const before = project.cues.find((c) => c.id === cue.id)!
+    const typed = cue.text !== before.text || cue.translation !== before.translation
+    // Quien corrige el texto ya lo ha revisado.
+    replace(typed ? { ...cue, doubts: [] } : cue, typed ? `text-${cue.id}` : '')
+  })
+  const onTimes = useStable((cue: Cue, start: number, end: number) => replace(retime(cue, start, end, duration)))
+  const onStart = useStable((cue: Cue) => replace(retime(cue, time, cue.end, duration)))
+  const onEnd = useStable((cue: Cue) => replace(retime(cue, cue.start, time, duration)))
+  const onSplit = useStable(splitAt)
+  const onMerge = useStable(mergeNext)
+  const onDelete = useStable((cue: Cue) => setCues(project.cues.filter((c) => c.id !== cue.id)))
+  const onStyle = useStable((style: Project['style'], group?: string) => commit({ ...project, style }, group))
+  const onKeywords = useStable((keywords: string) => commit({ ...project, keywords }, 'keywords'))
+  const onSplitLong = useStable(() => setCues(splitLong(project.cues, tooLong)))
+  const onRedistribute = useStable((max: number | null) => setCues(redistribute(project.cues, max, tooLong)))
+  const onProfile = useStable(useProfile)
+  const onEmojis = useStable((emojis: boolean) => commit({ ...project, emojis }))
+  const onVertical = useStable(() => setTool('vertical'))
 
   return (
     <div
@@ -531,7 +582,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
             <Zap />
           </button>
         )}
-        <button className="primary" onClick={() => setExporting(true)}>
+        <button className="primary" onClick={() => setChoosing(true)}>
           <Download />
           Exportar
         </button>
@@ -580,17 +631,41 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           </button>
         </div>
         {tool === 'replace' && (
-          <div className="replace">
-            <input autoFocus placeholder="Buscar" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setTool(null)} />
+          <div className="replace" onKeyDown={(e) => e.key === 'Escape' && setTool(null)}>
+            <div className="find">
+              <input
+                autoFocus
+                placeholder="Buscar"
+                value={find}
+                onChange={(e) => {
+                  setFind(e.target.value)
+                  setFound(0)
+                }}
+                // Enter pasa a la siguiente coincidencia; con Mayús, a la anterior.
+                onKeyDown={(e) => e.key === 'Enter' && goTo(found + (e.shiftKey ? -1 : 1))}
+              />
+              <span className="muted">{find.trim() && (matches.length ? `${Math.min(found, matches.length - 1) + 1} de ${matches.length}` : 'Nada')}</span>
+              <button className="icon ghost" onClick={() => goTo(found - 1)} disabled={!matches.length} aria-label="Anterior" title="Anterior (Mayús+Intro)">
+                <ChevronUp />
+              </button>
+              <button className="icon ghost" onClick={() => goTo(found + 1)} disabled={!matches.length} aria-label="Siguiente" title="Siguiente (Intro)">
+                <ChevronDown />
+              </button>
+              <button className="icon ghost" onClick={() => setTool(null)} aria-label="Cerrar la búsqueda" title="Cerrar (Esc)">
+                <X />
+              </button>
+            </div>
             <input placeholder="Reemplazar por" value={replacement} onChange={(e) => setReplacement(e.target.value)} />
             <label className="inline">
               <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
               Recordar para próximos videos
             </label>
             <div className="actions">
-              <span className="grow muted">{find.trim() && plural(matches, 'coincidencia', 'coincidencias')}</span>
-              <button onClick={() => setTool(null)}>Cerrar</button>
-              <button className="primary" disabled={!matches} onClick={replace_}>
+              <span className="grow" />
+              <button disabled={!match} onClick={replaceThis}>
+                Reemplazar
+              </button>
+              <button className="primary" disabled={!matches.length} onClick={replaceEvery}>
                 Reemplazar todo
               </button>
             </div>
@@ -599,30 +674,27 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         <CueList
           onLearn={setLearned}
           translated={!!project.translationLanguage}
-          onEditing={pause}
-          onConfirm={confirmCue}
-          onListen={listen}
+          onEditing={onEditing}
+          onConfirm={onConfirm}
+          onListen={onListen}
           cues={project.cues}
           issues={issues}
           display={project.display}
           selected={selected}
           active={active}
-          onSelect={select}
+          onSelect={onSelect}
           emojis={!!project.emojis}
           speakers={project.speakers}
           sides={sides}
-          onChange={(cue) => {
-            const before = project.cues.find((c) => c.id === cue.id)!
-            const typed = cue.text !== before.text || cue.translation !== before.translation
-            // Quien corrige el texto ya lo ha revisado.
-            replace(typed ? { ...cue, doubts: [] } : cue, typed ? `text-${cue.id}` : '')
-          }}
-          onTimes={(cue, start, end) => replace(retime(cue, start, end, duration))}
-          onStart={(cue) => replace(retime(cue, time, cue.end, duration))}
-          onEnd={(cue) => replace(retime(cue, cue.start, time, duration))}
-          onSplit={splitAt}
-          onMerge={mergeNext}
-          onDelete={(cue) => setCues(project.cues.filter((c) => c.id !== cue.id))}
+          find={tool === 'replace' ? find : ''}
+          match={match}
+          onChange={onChange}
+          onTimes={onTimes}
+          onStart={onStart}
+          onEnd={onEnd}
+          onSplit={onSplit}
+          onMerge={onMerge}
+          onDelete={onDelete}
         />
         {learned && (
           <div className="learned" role="status">
@@ -684,18 +756,18 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       <StylePanel
         style={project.style}
         display={project.display}
-        onChange={(style, group) => commit({ ...project, style }, group)}
+        onChange={onStyle}
         keywords={project.keywords ?? ''}
-        onKeywords={(keywords) => commit({ ...project, keywords }, 'keywords')}
+        onKeywords={onKeywords}
         longLines={longLines}
-        onSplitLong={() => setCues(splitLong(project.cues, tooLong))}
-        onRedistribute={(max) => setCues(redistribute(project.cues, max, tooLong))}
+        onSplitLong={onSplitLong}
+        onRedistribute={onRedistribute}
         destination={project.destination}
-        onProfile={useProfile}
+        onProfile={onProfile}
         emojis={!!project.emojis}
-        onEmojis={(emojis) => commit({ ...project, emojis })}
+        onEmojis={onEmojis}
         suggestVertical={project.destination === 'redes' && !project.reframe && canReframe(project.media)}
-        onVertical={() => setTool('vertical')}
+        onVertical={onVertical}
       />
 
       <Timeline
@@ -725,18 +797,19 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       )}
       {tool === 'cover' && <CoverDialog project={project} time={time} run={run} notify={notify} onClose={() => setTool(null)} />}
       {(saveError || videoError) && <div className="save-error">{saveError || videoError}</div>}
-      {exporting && (
+      {choosing && (
         <ExportDialog
           project={project}
           cuts={cuts}
           pending={doubtful.length}
-          run={run}
+          onExport={onExport}
+          exporting={exporting}
           initial={quick}
           onReview={() => {
-            setExporting(false)
+            setChoosing(false)
             startReview()
           }}
-          onClose={() => setExporting(false)}
+          onClose={() => setChoosing(false)}
         />
       )}
       {tool === 'cuts' && <CutsDialog project={project} cuts={cuts} onChange={(c) => commit({ ...project, cuts: c }, 'cuts')} onClose={() => setTool(null)} />}
@@ -772,6 +845,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           hasKey={settings.hasAnthropicKey}
           cut={cuts.length > 0}
           run={run}
+          onExport={onExport}
+          exporting={exporting}
           onPlay={playClip}
           onSettings={onSettings}
           onClose={() => setTool(null)}

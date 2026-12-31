@@ -1,10 +1,10 @@
 // Ventanas de las herramientas del editor.
 import { Play } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cutLength, DEFAULT_CUTS } from '../../../shared/cuts'
 import { alignScript } from '../../../shared/script'
 import type { Clip, Cue, CutSettings, Project, PublishTexts, Resolution, Span } from '../../../shared/types'
-import type { Run } from '../App'
+import type { Export, Run } from '../App'
 import { formatTime, parseTime } from '../time'
 import { Actions, Dialog, plural } from '../ui'
 import { Success } from './Success'
@@ -28,7 +28,7 @@ export function CutsDialog({ project, cuts, onChange, onClose }: { project: Proj
         </label>
         {settings.silences && (
           <label className="row">
-            <span>Desde {settings.minSilence.toFixed(1)} s</span>
+            <span>Desde {settings.minSilence.toLocaleString('es', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s</span>
             <input type="range" min={0.5} max={3} step={0.1} value={settings.minSilence} onChange={(e) => set({ minSilence: Number(e.target.value) })} />
           </label>
         )}
@@ -149,12 +149,14 @@ interface ClipsProps {
   hasKey: boolean
   cut: boolean
   run: Run
+  onExport: Export
+  exporting: boolean
   onPlay: (clip: Clip) => void
   onSettings: () => void
   onClose: () => void
 }
 
-export function ClipsDialog({ project, time, clips, setClips, hasKey, cut, run, onPlay, onSettings, onClose }: ClipsProps) {
+export function ClipsDialog({ project, time, clips, setClips, hasKey, cut, run, onExport, exporting, onPlay, onSettings, onClose }: ClipsProps) {
   const [from, setFrom] = useState(formatTime(time))
   const [to, setTo] = useState(formatTime(Math.min(project.media.duration, time + 30)))
   const [resolution, setResolution] = useState<Resolution>('original')
@@ -175,9 +177,17 @@ export function ClipsDialog({ project, time, clips, setClips, hasKey, cut, run, 
     if (found) setClips([...clips, ...found.map((c) => ({ ...c, chosen: true }))])
   }
 
+  const mine = useRef(false)
+  // En cuanto empiezan a exportarse, la ventana se quita de en medio.
+  useEffect(() => {
+    if (exporting && mine.current) onClose()
+  }, [exporting])
+
   const save = async () => {
-    const path = await run(() => window.api.exportClips(project, chosen, resolution, cut))
-    if (path) setSaved(path)
+    mine.current = true
+    const result = await onExport(() => window.api.exportClips(project, chosen, resolution, cut), '¡Listo! Se guardaron los clips.')
+    mine.current = false
+    if (result && !result.background) setSaved(result.path)
   }
 
   return (
@@ -233,7 +243,7 @@ export function ClipsDialog({ project, time, clips, setClips, hasKey, cut, run, 
       </label>
       <Actions
         main={
-          <button className="primary" disabled={!chosen.length} onClick={() => void save()}>
+          <button className="primary" disabled={!chosen.length || exporting} onClick={() => void save()}>
             Exportar {chosen.length || ''} {chosen.length === 1 ? 'clip' : 'clips'}…
           </button>
         }

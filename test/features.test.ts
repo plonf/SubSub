@@ -7,7 +7,7 @@ import { cameraAt, cropCommands, cropFraction, follow, pathAt, sliceKeys, view }
 import { EMOJIS, emojiFor } from '../src/shared/emoji'
 import { assignSpeakers } from '../src/shared/speakers'
 import { findCuts, retimed, shift, slice, stripFillers } from '../src/shared/cuts'
-import { countMatches, learnable, replaceAll } from '../src/shared/replace'
+import { findMatches, learnable, replaceAll, replaceOne } from '../src/shared/replace'
 import { alignScript } from '../src/shared/script'
 import { parseSubtitles, toSrt } from '../src/shared/srt'
 import { DEFAULT_STYLE } from '../src/shared/styles'
@@ -111,7 +111,10 @@ describe('buscar y reemplazar', () => {
   const cues = [cue('a', [word('Cloud', 0), word('y', 1), word('cloudy', 2)], { translation: 'cloud' })]
 
   it('solo palabras completas, respetando la mayúscula inicial', () => {
-    expect(countMatches(cues, 'cloud')).toBe(2)
+    expect(findMatches(cues, 'cloud')).toHaveLength(2)
+    const second = findMatches(cues, 'cloud')[1]
+    const once = replaceOne(cues, second, 'cloud', 'claude')
+    expect(findMatches(once, 'cloud')).toHaveLength(1)
     const [done] = replaceAll(cues, 'cloud', 'claude')
     expect([done.text, done.translation]).toEqual(['Claude y cloudy', 'claude'])
   })

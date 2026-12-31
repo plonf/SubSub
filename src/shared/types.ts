@@ -338,6 +338,9 @@ export interface Api {
   previewCover(project: Project, cover: CoverOptions): Promise<string>
   saveCover(project: Project, cover: CoverOptions): Promise<string | null>
   onProgress(listener: (progress: Progress) => void): () => void
+  /** La exportación avanza aparte: mientras tanto se puede seguir usando la app. */
+  onExportProgress(listener: (progress: Progress) => void): () => void
+  cancelExport(): Promise<void>
   onCommand(listener: (command: Command) => void): () => void
   /** El menú del sistema solo activa lo que se puede hacer en la pantalla actual. */
   setEditing(editing: boolean): void

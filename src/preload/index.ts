@@ -43,6 +43,12 @@ const api: Api = {
     ipcRenderer.on('progress', handler)
     return () => ipcRenderer.removeListener('progress', handler)
   },
+  onExportProgress: (listener) => {
+    const handler = (_e: unknown, progress: Progress) => listener(progress)
+    ipcRenderer.on('export-progress', handler)
+    return () => ipcRenderer.removeListener('export-progress', handler)
+  },
+  cancelExport: () => call('export:cancel'),
   onCommand: (listener) => {
     const handler = (_e: unknown, command: Command) => listener(command)
     ipcRenderer.on('command', handler)

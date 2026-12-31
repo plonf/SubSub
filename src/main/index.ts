@@ -26,13 +26,19 @@ const VIDEO_EXTENSIONS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mts', 'm2t
 registerScheme()
 
 let window: BrowserWindow | null = null
-let job: AbortController | null = null
 
-const report = (progress: Progress) => {
-  window?.webContents.send('progress', progress)
+/** Hay dos carriles: la exportación avanza sola y no impide seguir trabajando en lo demás. */
+type Lane = 'main' | 'export'
+const jobs: Record<Lane, AbortController | null> = { main: null, export: null }
+const busy = () => !!(jobs.main || jobs.export)
+const cancelAll = () => Object.values(jobs).forEach((job) => job?.abort())
+
+const report = (progress: Progress, channel = 'progress') => {
+  window?.webContents.send(channel, progress)
   // Avance en la barra de tareas; 2 significa "en curso, sin porcentaje".
   window?.setProgressBar(progress.value ?? 2)
 }
+const reportExport = (progress: Progress) => report(progress, 'export-progress')
 
 /** Si la persona está en otra ventana, avisa de que el trabajo terminó. */
 function announce(body: string): void {
@@ -42,10 +48,10 @@ function announce(body: string): void {
   notification.show()
 }
 
-/** Solo un trabajo largo a la vez, y siempre cancelable. */
-async function exclusive<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  if (job) throw new Error('Ya hay un trabajo en curso.')
-  job = new AbortController()
+/** Un solo trabajo largo por carril, y siempre cancelable. */
+async function exclusive<T>(work: (signal: AbortSignal) => Promise<T>, lane: Lane = 'main'): Promise<T> {
+  if (jobs[lane]) throw new Error('Ya hay un trabajo en curso.')
+  const job = (jobs[lane] = new AbortController())
   const { signal } = job
   // Que el equipo no se duerma a mitad de un trabajo largo.
   const awake = powerSaveBlocker.start('prevent-app-suspension')
@@ -55,9 +61,9 @@ async function exclusive<T>(work: (signal: AbortSignal) => Promise<T>): Promise<
     if (signal.aborted) throw new Error('CANCELADO')
     throw error
   } finally {
-    job = null
+    jobs[lane] = null
     powerSaveBlocker.stop(awake)
-    window?.setProgressBar(-1)
+    if (!busy()) window?.setProgressBar(-1)
   }
 }
 
@@ -238,14 +244,14 @@ async function exportProject({ kinds, versions, resolution, cut, project, repeat
       const source = cut ? stripFillers(output.project) : output.project
       if (kind === 'video') {
         const stage = videos > 1 ? `Exportando video ${++video} de ${videos}` : 'Exportando el video'
-        report({ stage, value: 0 })
-        await burn(source, paths[i], resolution, { cuts, signal, onProgress: (value) => report({ stage, value }) })
+        reportExport({ stage, value: 0 })
+        await burn(source, paths[i], resolution, { cuts, signal, onProgress: (value) => reportExport({ stage, value }) })
       } else {
         const write = { srt: toSrt, vtt: toVtt, ass: (p: Project) => toAss(view(p)), txt: toTimedText, plain: toPlainText }[kind]
         await writeFile(paths[i], write(cuts.length ? retimed(source, cuts) : source), 'utf8')
       }
     }
-  })
+  }, 'export')
   await rememberFolder(dirname(paths[0]))
   if (videos) announce(videos > 1 ? 'Los videos subtitulados ya están listos.' : 'El video subtitulado ya está listo.')
   return paths[0]
@@ -262,16 +268,16 @@ async function exportClips(project: Project, clips: Clip[], resolution: Resoluti
       const title = clip.title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 60) || `clip ${i + 1}`
       const path = await free(dir, `${stem} - ${title}.mp4`)
       const stage = `Exportando clip ${i + 1} de ${clips.length}`
-      report({ stage, value: 0 })
+      reportExport({ stage, value: 0 })
       const part = slice(cut ? stripFillers(project) : project, clip)
       // Los recortes del video completo, contados desde el comienzo del clip.
       const inside = cuts
         .filter((c) => c.end > clip.start && c.start < clip.end)
         .map((c) => ({ start: Math.max(0, c.start - clip.start), end: Math.min(clip.end, c.end) - clip.start }))
-      await burn(part, path, resolution, { start: clip.start, cuts: inside, signal, onProgress: (value) => report({ stage, value }) })
+      await burn(part, path, resolution, { start: clip.start, cuts: inside, signal, onProgress: (value) => reportExport({ stage, value }) })
       first ||= path
     }
-  })
+  }, 'export')
   announce('Los clips ya están listos.')
   return first
 }
@@ -328,7 +334,7 @@ async function listProjects() {
 }
 
 async function installUpdate(): Promise<void> {
-  if (job) throw new Error('Espera a que termine el trabajo en curso.')
+  if (busy()) throw new Error('Espera a que termine el trabajo en curso.')
   await exclusive(async (signal) => {
     const manifest = await updater.checkForUpdate()
     if (!manifest) return
@@ -418,7 +424,8 @@ function registerIpc(): void {
     return manifest && { version: manifest.version }
   })
   ipcMain.handle('update:install', () => installUpdate())
-  ipcMain.handle('job:cancel', () => job?.abort())
+  ipcMain.handle('job:cancel', () => jobs.main?.abort())
+  ipcMain.handle('export:cancel', () => jobs.export?.abort())
   ipcMain.handle('shell:show', (_e, path: string) => shell.showItemInFolder(path))
 }
 
@@ -450,7 +457,7 @@ function createWindow(): void {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   window.on('close', (event) => {
-    if (!job) return
+    if (!busy()) return
     const answer = dialog.showMessageBoxSync(window!, {
       type: 'warning',
       message: 'Hay un trabajo en curso',
@@ -460,7 +467,7 @@ function createWindow(): void {
       cancelId: 0
     })
     if (answer === 0) event.preventDefault()
-    else job.abort()
+    else cancelAll()
   })
   window.on('closed', () => (window = null))
   const dev = process.env.ELECTRON_RENDERER_URL
@@ -511,6 +518,6 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  job?.abort()
+  cancelAll()
   if (process.platform !== 'darwin') app.quit()
 })
