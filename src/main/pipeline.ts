@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildCues, maxCharsPerLine } from '../shared/segment'
 import { DEFAULT_STYLE, PRESETS } from '../shared/styles'
-import type { Language, OpenedVideo, ProcessResult, Progress, Project, TranscribeOptions, Word } from '../shared/types'
+import type { Cue, Language, OpenedVideo, ProcessResult, Progress, Project, TranscribeOptions, Word } from '../shared/types'
 import * as ffmpeg from './ffmpeg'
-import { reviewCues, translateCues, type LlmContext } from './llm'
+import { Incomplete, reviewCues, translateCues, type LlmContext } from './llm'
 import { ensureModels } from './models'
 import { secrets } from './settings'
-import { projectId, savePeaks, saveProject } from './store'
+import { idFor, savePeaks, saveProject } from './store'
 import { glossaryTerms, transcribeElevenLabs } from './transcribe/elevenlabs'
 import { transcribeLocal } from './transcribe/local'
 
@@ -27,7 +27,7 @@ export async function processVideo(
     throw new Error('Falta la clave de ElevenLabs. Agrégala en Ajustes.')
   }
 
-  const id = projectId(videoPath)
+  const id = await idFor(videoPath)
   const work = await mkdtemp(join(tmpdir(), 'subsub-'))
   let words: Word[]
   try {
@@ -83,7 +83,9 @@ export async function processVideo(
       onProgress: (value) => report({ stage, value })
     }
   }
+  // La transcripción ya está guardada: cancelar o fallar aquí no debe esconderla.
   const optional = async (what: string, step: () => Promise<void>) => {
+    if (signal.aborted) return
     if (!settings.anthropicKey) {
       warnings.push(`No se pudo ${what}: falta la clave de Anthropic en Ajustes.`)
       return
@@ -91,8 +93,12 @@ export async function processVideo(
     try {
       await step()
     } catch (error) {
-      signal.throwIfAborted()
-      warnings.push(`No se pudo ${what}. ${error instanceof Error ? error.message : error}`)
+      if (signal.aborted) warnings.push(`Se canceló antes de ${what}. La transcripción se conserva.`)
+      else if (error instanceof Incomplete) {
+        project.cues = error.cues
+        if (what === 'traducir') markTranslated(project, options.translateTo!)
+        warnings.push(`Solo se pudo ${what} ${error.done} de ${error.total} líneas. ${error.message}`)
+      } else warnings.push(`No se pudo ${what}. ${error instanceof Error ? error.message : error}`)
     }
   }
 
@@ -104,15 +110,36 @@ export async function processVideo(
   }
   if (options.translateTo) {
     await optional('traducir', async () => {
-      await translate(project, options.translateTo!, context('Traduciendo'))
+      project.cues = await translateCues(project.cues, options.translateTo!, context('Traduciendo'))
+      markTranslated(project, options.translateTo!)
     })
   }
   await saveProject(project)
   return { project, warnings }
 }
 
-export async function translate(project: Project, to: Language, context: LlmContext): Promise<void> {
-  project.cues = await translateCues(project.cues, to, context)
+function markTranslated(project: Project, to: Language): void {
   project.translationLanguage = to
   project.display = 'translation'
+}
+
+/** Traduce desde el editor. Si ya había una parte en ese idioma, completa solo lo que falta. */
+export async function translate(project: Project, to: Language, context: LlmContext): Promise<string | null> {
+  const missing = project.translationLanguage === to ? project.cues.filter((c) => !c.translation) : []
+  const todo = missing.length ? missing : project.cues
+  const apply = (done: Cue[]) => {
+    const translated = new Map(done.map((c) => [c.id, c.translation]))
+    // Al cambiar de idioma no deben quedar restos de la traducción anterior.
+    const keep = project.translationLanguage === to
+    project.cues = project.cues.map((c) => ({ ...c, translation: translated.get(c.id) ?? (keep ? c.translation : undefined) }))
+    markTranslated(project, to)
+  }
+  try {
+    apply(await translateCues(todo.map((c) => ({ ...c, translation: undefined })), to, context))
+    return null
+  } catch (error) {
+    if (!(error instanceof Incomplete)) throw error
+    apply(error.cues)
+    return `Se tradujeron ${error.done} de ${error.total} líneas. ${error.message} Vuelve a elegir el idioma para completar.`
+  }
 }

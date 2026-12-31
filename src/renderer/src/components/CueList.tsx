@@ -17,9 +17,21 @@ interface Props {
   onMerge: (cue: Cue) => void
   onDelete: (cue: Cue) => void
   onTimes: (cue: Cue, start: number, end: number) => void
+  /** Hay traducción en el proyecto: se muestra su campo aunque la línea esté vacía. */
+  translated: boolean
+  onEditing: () => void
+  onConfirm: (cue: Cue) => void
+  onListen: (cue: Cue) => void
 }
 
-function TimeField({ value, onCommit, label }: { value: number; onCommit: (v: number) => void; label: string }) {
+interface TimeProps {
+  value: number
+  label: string
+  onFocus: () => void
+  onCommit: (value: number) => void
+}
+
+function TimeField({ value, onCommit, onFocus, label }: TimeProps) {
   const [text, setText] = useState(formatTime(value))
   useEffect(() => setText(formatTime(value)), [value])
   const commit = () => {
@@ -33,6 +45,7 @@ function TimeField({ value, onCommit, label }: { value: number; onCommit: (v: nu
       aria-label={label}
       value={text}
       onChange={(e) => setText(e.target.value)}
+      onFocus={onFocus}
       onBlur={commit}
       onKeyDown={(e) => e.key === 'Enter' && commit()}
     />
@@ -40,11 +53,13 @@ function TimeField({ value, onCommit, label }: { value: number; onCommit: (v: nu
 }
 
 export function CueList(props: Props) {
-  const { cues, issues, display, selected, active } = props
+  const { cues, issues, display, selected, active, translated } = props
   const list = useRef<HTMLOListElement>(null)
   const cursor = useRef<number | null>(null)
 
   useEffect(() => {
+    // El cursor es de la línea en la que se puso, no de la siguiente que se abra.
+    cursor.current = null
     list.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [selected])
 
@@ -64,9 +79,9 @@ export function CueList(props: Props) {
               <span>{i + 1}</span>
               {open ? (
                 <>
-                  <TimeField label="Inicio" value={cue.start} onCommit={(v) => props.onTimes(cue, v, cue.end)} />
+                  <TimeField label="Inicio" onFocus={props.onEditing} value={cue.start} onCommit={(v) => props.onTimes(cue, v, cue.end)} />
                   <span>→</span>
-                  <TimeField label="Fin" value={cue.end} onCommit={(v) => props.onTimes(cue, cue.start, v)} />
+                  <TimeField label="Fin" onFocus={props.onEditing} value={cue.end} onCommit={(v) => props.onTimes(cue, cue.start, v)} />
                 </>
               ) : (
                 <span>
@@ -79,21 +94,35 @@ export function CueList(props: Props) {
 
             {open ? (
               <>
-                <textarea
-                  aria-label="Texto"
-                  rows={2}
-                  value={cue.text}
-                  onChange={(e) => props.onChange({ ...cue, text: e.target.value })}
-                  onSelect={(e) => (cursor.current = e.currentTarget.selectionStart)}
-                />
-                {cue.translation !== undefined && (
-                  <textarea
-                    aria-label="Traducción"
-                    className="translation"
-                    rows={2}
-                    value={cue.translation}
-                    onChange={(e) => props.onChange({ ...cue, translation: e.target.value })}
-                  />
+                {/* Primero el texto que se está viendo en el video. */}
+                {(display === 'translation' ? ['translation', 'text'] : ['text', 'translation']).map((field) =>
+                  field === 'text' ? (
+                    <label key={field}>
+                      {translated && <small>Original</small>}
+                      <textarea
+                        aria-label="Texto"
+                        rows={2}
+                        value={cue.text}
+                        onFocus={props.onEditing}
+                        onChange={(e) => props.onChange({ ...cue, text: e.target.value })}
+                        onSelect={(e) => (cursor.current = e.currentTarget.selectionStart)}
+                      />
+                    </label>
+                  ) : (
+                    translated && (
+                      <label key={field}>
+                        <small>Traducción</small>
+                        <textarea
+                          aria-label="Traducción"
+                          className="translation"
+                          rows={2}
+                          value={cue.translation ?? ''}
+                          onFocus={props.onEditing}
+                          onChange={(e) => props.onChange({ ...cue, translation: e.target.value })}
+                        />
+                      </label>
+                    )
+                  )
                 )}
                 {found.length > 0 && (
                   <ul className="issues">
@@ -104,10 +133,13 @@ export function CueList(props: Props) {
                 )}
                 <div className="tools">
                   {found.length > 0 && (
-                    <button className="primary" onClick={() => props.onChange({ ...cue, confirmed: true })}>
+                    <button className="primary" onClick={() => props.onConfirm(cue)}>
                       Está bien
                     </button>
                   )}
+                  <button onClick={() => props.onListen(cue)} title="Reproduce solo esta línea">
+                    ▶ Oír
+                  </button>
                   <button onClick={() => props.onStart(cue)} title="Empieza en el punto actual del video">
                     Inicio aquí
                   </button>

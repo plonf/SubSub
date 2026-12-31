@@ -1,3 +1,4 @@
+import { useEscape } from '../useEscape'
 import { useState } from 'react'
 import type { LlmModel, PublicSettings } from '../../../shared/types'
 
@@ -12,6 +13,7 @@ export function SettingsDialog({ settings, onSaved, onClose }: Props) {
   const [eleven, setEleven] = useState('')
   const [model, setModel] = useState<LlmModel>(settings.llmModel)
   const [error, setError] = useState('')
+  useEscape(onClose)
 
   const save = async (update: Parameters<typeof window.api.saveSettings>[0], close: boolean) => {
     try {

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toAss } from '../../../shared/ass'
-import { allIssues } from '../../../shared/checks'
-import { maxCharsPerLine, round } from '../../../shared/segment'
+import { allIssues, shownText } from '../../../shared/checks'
+import { maxCharsPerLine, round, wrapText } from '../../../shared/segment'
 import type { Cue, Display, Language, LoadedProject, Project, PublicSettings } from '../../../shared/types'
 import type { Run } from '../App'
-import { mergeCues, newId, retime, splitCue } from '../edit'
+import { mergeCues, newId, retime, splitCue, splitLong } from '../edit'
 import { CueList } from './CueList'
 import { ExportDialog } from './ExportDialog'
 import { Preview } from './Preview'
@@ -18,6 +18,7 @@ interface Props {
   onClose: () => void
   onSettings: () => void
   onHelp: () => void
+  notify: (messages: string[]) => void
 }
 
 interface History {
@@ -28,7 +29,7 @@ interface History {
   group: string
 }
 
-export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: Props) {
+export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, notify }: Props) {
   const [history, setHistory] = useState<History>({ past: [], present: loaded.project, future: [], group: '' })
   const project = history.present
   const { duration } = project.media
@@ -37,6 +38,9 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
   const [playing, setPlaying] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [videoError, setVideoError] = useState('')
+  /** Momento en que debe detenerse la reproducción de una sola línea. */
+  const stopAt = useRef<number | null>(null)
   const video = useRef<HTMLVideoElement>(null)
 
   const commit = (next: Project, group = '') =>
@@ -62,6 +66,12 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
     return () => clearTimeout(timer)
   }, [project])
   useEffect(() => () => void window.api.saveProject(latest.current), [])
+  // Cerrar la ventana no desmonta la pantalla: se guarda en ese momento.
+  useEffect(() => {
+    const save = () => window.api.saveProjectNow(latest.current)
+    window.addEventListener('beforeunload', save)
+    return () => window.removeEventListener('beforeunload', save)
+  }, [])
 
   const seek = (to: number) => {
     const target = Math.max(0, Math.min(duration, to))
@@ -69,6 +79,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
     setTime(target)
   }
   const toggle = () => {
+    stopAt.current = null
     const el = video.current
     if (el) void (el.paused ? el.play() : el.pause())
   }
@@ -76,7 +87,12 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
   useEffect(() => {
     let frame = 0
     const tick = () => {
-      if (video.current) setTime(video.current.currentTime)
+      const el = video.current
+      if (el && stopAt.current != null && el.currentTime >= stopAt.current) {
+        stopAt.current = null
+        el.pause()
+      }
+      if (el) setTime(el.currentTime)
       frame = requestAnimationFrame(tick)
     }
     if (playing) tick()
@@ -85,13 +101,20 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement).matches('input:not([type=range]):not([type=checkbox]), textarea, select')
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) {
+      // Con una ventana abierta, los atajos no deben actuar por detrás.
+      if (document.querySelector('.overlay')) return
+      const target = e.target as HTMLElement
+      const typing = target.matches('input:not([type=range]):not([type=checkbox]), textarea, select')
+      const letter = e.key.toLowerCase()
+      if (e.ctrlKey || e.metaKey) {
+        if (typing || (letter !== 'z' && letter !== 'y')) return
         e.preventDefault()
-        if (e.shiftKey) redo()
+        if (letter === 'y' || e.shiftKey) redo()
         else undo()
-      } else if (e.code === 'Space' && !typing && !(e.target as HTMLElement).matches('button')) {
+      } else if (e.code === 'Space' && !typing) {
         e.preventDefault()
+        // Si no, el espacio volvería a pulsar el último botón usado.
+        target.blur()
         toggle()
       }
     }
@@ -108,9 +131,9 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
   const ass = useMemo(() => toAss(project), [project])
   const active = project.cues.find((c) => time >= c.start && time < c.end)?.id ?? null
 
-  // Durante la reproducción la lista sigue al video.
+  // Durante la reproducción la lista sigue al video, salvo mientras se escribe.
   useEffect(() => {
-    if (playing && active) setSelected(active)
+    if (playing && active && !document.activeElement?.matches('textarea, input.time')) setSelected(active)
   }, [active, playing])
 
   const select = (cue: Cue) => {
@@ -135,10 +158,34 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
   }
 
   const translate = async (to: Language) => {
+    const complete = project.translationLanguage === to && project.cues.every((c) => c.translation)
+    if (complete && !confirm('Ya hay una traducción. ¿Reemplazarla? Se pierden los cambios que le hiciste.')) return
     const glossary = localStorage.getItem('glossary') ?? ''
     const result = await run(() => window.api.translate(project, to, glossary))
-    if (result) commit(result)
+    if (result) {
+      commit(result.project)
+      notify(result.warnings)
+    }
   }
+
+  const pause = () => video.current?.pause()
+
+  const listen = (cue: Cue) => {
+    seek(cue.start)
+    stopAt.current = cue.end
+    void video.current?.play()
+  }
+
+  const confirmCue = (cue: Cue) => {
+    replace({ ...cue, confirmed: true })
+    const from = project.cues.findIndex((c) => c.id === cue.id)
+    const rest = doubtful.filter((c) => c.id !== cue.id)
+    const next = rest.find((c) => project.cues.indexOf(c) > from) ?? rest[0]
+    if (next) select(next)
+  }
+
+  const tooLong = (cue: Cue) => wrapText(shownText(cue, project.display), maxChars).length > 2
+  const longLines = project.cues.filter(tooLong).length
 
   const setDisplay = (display: Display) => commit({ ...project, display })
 
@@ -198,6 +245,10 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
           </button>
         </div>
         <CueList
+          translated={!!project.translationLanguage}
+          onEditing={pause}
+          onConfirm={confirmCue}
+          onListen={listen}
           cues={project.cues}
           issues={issues}
           display={project.display}
@@ -238,10 +289,16 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
           setPlaying(p)
           if (!p && video.current) setTime(video.current.currentTime)
         }}
-        onError={() => setSaveError('La vista previa no puede reproducir este video.')}
+        onError={() => setVideoError('La vista previa no puede reproducir este video.')}
       />
 
-      <StylePanel style={project.style} display={project.display} onChange={(style) => commit({ ...project, style }, 'style')} />
+      <StylePanel
+        style={project.style}
+        display={project.display}
+        onChange={(style, group) => commit({ ...project, style }, group)}
+        longLines={longLines}
+        onSplitLong={() => setCues(splitLong(project.cues, tooLong))}
+      />
 
       <Timeline
         cues={project.cues}
@@ -255,7 +312,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp }: P
         onChange={(cue) => replace(cue)}
       />
 
-      {saveError && <div className="save-error">{saveError}</div>}
+      {(saveError || videoError) && <div className="save-error">{saveError || videoError}</div>}
       {exporting && <ExportDialog project={project} pending={doubtful.length} run={run} onClose={() => setExporting(false)} />}
     </div>
   )

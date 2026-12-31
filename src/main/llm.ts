@@ -33,6 +33,18 @@ const listSchema = (key: string, fields: string[]) => ({
   }
 })
 
+/** Se hizo una parte del trabajo antes de fallar: `cues` la conserva. */
+export class Incomplete extends Error {
+  constructor(
+    cause: Error,
+    readonly cues: Cue[],
+    readonly done: number,
+    readonly total: number
+  ) {
+    super(cause.message)
+  }
+}
+
 async function ask<T>(context: LlmContext, system: string, input: unknown, schema: object): Promise<T> {
   const client = new Anthropic({ apiKey: context.key, fetch: net.fetch as unknown as typeof fetch })
   // Si el modelo declina una petición, la API la reintenta con otro. Haiku no lo admite.
@@ -76,6 +88,17 @@ const spokenNote = (language?: SpokenLanguage) =>
 const glossaryNote = (glossary: string) =>
   glossary.trim() ? `\nNombres y términos que deben escribirse así:\n${glossary.trim()}` : ''
 
+/** Un lote que falla se intenta una vez más, salvo que la clave no sirva o se cancele. */
+async function askTwice<T>(context: LlmContext, system: string, input: unknown, schema: object): Promise<T> {
+  try {
+    return await ask<T>(context, system, input, schema)
+  } catch (error) {
+    context.signal?.throwIfAborted()
+    if (error instanceof Error && error.message.startsWith('Anthropic rechazó')) throw error
+    return ask<T>(context, system, input, schema)
+  }
+}
+
 /** Corrige errores de reconocimiento sin mover tiempos ni texto entre líneas. */
 export async function reviewCues(cues: Cue[], context: LlmContext): Promise<Cue[]> {
   const system = `Corriges la transcripción automática de un video en español o inglés, dividida en líneas de subtítulo.
@@ -92,12 +115,14 @@ Devuelve en "changes" únicamente las líneas que corrijas o sobre las que tenga
       text: c.text,
       weak: c.words.filter((w) => w.conf < LOW_CONFIDENCE).map((w) => w.text)
     }))
-    const answer = await ask<{ changes: { id: string; text: string; note: string }[] }>(
-      context,
-      system,
-      input,
-      listSchema('changes', ['id', 'text', 'note'])
-    )
+    let answer: { changes: { id: string; text: string; note: string }[] }
+    try {
+      answer = await askTwice(context, system, input, listSchema('changes', ['id', 'text', 'note']))
+    } catch (error) {
+      context.signal?.throwIfAborted()
+      if (i === 0) throw error
+      throw new Incomplete(error as Error, cues.map((c) => result.get(c.id)!), i * BATCH, cues.length)
+    }
     for (const change of answer.changes) {
       const cue = result.get(change.id)
       if (!cue || !change.text.trim()) continue
@@ -117,16 +142,19 @@ Recibes las líneas en orden; una oración puede continuar en la línea siguient
 Devuelve en "lines" una traducción por cada "id". Si una línea ya está en ${LANGUAGE_NAME[to]}, cópiala.${glossaryNote(context.glossary)}`
 
   const translations = new Map<string, string>()
+  const applied = () => cues.map((c) => ({ ...c, translation: translations.get(c.id) ?? c.translation }))
   const groups = batches(cues)
   for (const [i, group] of groups.entries()) {
-    const answer = await ask<{ lines: { id: string; text: string }[] }>(
-      context,
-      system,
-      group.map((c) => ({ id: c.id, text: c.text })),
-      listSchema('lines', ['id', 'text'])
-    )
+    let answer: { lines: { id: string; text: string }[] }
+    try {
+      answer = await askTwice(context, system, group.map((c) => ({ id: c.id, text: c.text })), listSchema('lines', ['id', 'text']))
+    } catch (error) {
+      context.signal?.throwIfAborted()
+      if (i === 0) throw error
+      throw new Incomplete(error as Error, applied(), i * BATCH, cues.length)
+    }
     for (const line of answer.lines) if (line.text.trim()) translations.set(line.id, line.text.trim())
     context.onProgress?.((i + 1) / groups.length)
   }
-  return cues.map((c) => ({ ...c, translation: translations.get(c.id) ?? c.translation }))
+  return applied()
 }

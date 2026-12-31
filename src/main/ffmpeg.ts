@@ -16,7 +16,9 @@ interface RunOptions {
 
 function run(tool: 'ffmpeg' | 'ffprobe', args: string[], options: RunOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary(tool), args, { cwd: options.cwd, signal: options.signal, windowsHide: true })
+    const { signal } = options
+    if (signal?.aborted) return reject(signal.reason)
+    const child = spawn(binary(tool), args, { cwd: options.cwd, windowsHide: true })
     let out = ''
     let errors = ''
     child.stdout.on('data', (chunk: Buffer) => {
@@ -27,17 +29,32 @@ function run(tool: 'ffmpeg' | 'ffprobe', args: string[], options: RunOptions = {
       } else out += text
     })
     child.stderr.on('data', (chunk: Buffer) => (errors = (errors + chunk.toString()).slice(-4000)))
+    // Al cancelar se espera a que el proceso termine: en Windows no se puede borrar un archivo en uso.
+    const abort = () => child.kill('SIGKILL')
+    signal?.addEventListener('abort', abort)
     child.on('error', reject)
     child.on('close', (code) => {
-      if (code === 0) resolve(out)
+      signal?.removeEventListener('abort', abort)
+      if (signal?.aborted) reject(signal.reason)
+      else if (code === 0) resolve(out)
       else reject(new Error(`${tool} falló (${code}): ${errors.trim().split('\n').slice(-4).join('\n')}`))
     })
   })
 }
 
+/** Borra un archivo o carpeta temporal, insistiendo si Windows aún lo tiene ocupado. */
+export const discard = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
+
+const DAMAGED = 'No se pudo leer el archivo: está dañado o no es un video.'
+
 export async function probe(path: string): Promise<MediaInfo> {
-  const json = JSON.parse(
-    await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', path])
+  const json = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', path]).then(
+    JSON.parse,
+    (error: NodeJS.ErrnoException) => {
+      // Si no arrancó ffprobe, el problema no es el archivo.
+      if (error.code) throw error
+      throw new Error(DAMAGED)
+    }
   )
   const streams: any[] = json.streams ?? []
   const video = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)
@@ -57,11 +74,14 @@ export async function probe(path: string): Promise<MediaInfo> {
   }
 }
 
+/** Rellena los huecos del audio para que sus tiempos coincidan con los del video. */
+const SYNC = 'aresample=async=1:first_pts=0'
+
 /** Audio mono a 16 kHz en bruto (float32), el formato que pide el reconocedor. */
 export async function extractAudio(video: string, out: string, signal?: AbortSignal): Promise<void> {
   await run(
     'ffmpeg',
-    ['-v', 'error', '-y', '-i', video, '-vn', '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 'f32le', out],
+    ['-v', 'error', '-y', '-i', video, '-vn', '-map', '0:a:0', '-af', SYNC, '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 'f32le', out],
     { signal }
   )
 }
@@ -80,7 +100,7 @@ export async function peaks(rawFile: string): Promise<number[]> {
 }
 
 export async function encodeFlac(video: string, out: string, signal?: AbortSignal): Promise<void> {
-  await run('ffmpeg', ['-v', 'error', '-y', '-i', video, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', String(SAMPLE_RATE), out], { signal })
+  await run('ffmpeg', ['-v', 'error', '-y', '-i', video, '-vn', '-map', '0:a:0', '-af', SYNC, '-ac', '1', '-ar', String(SAMPLE_RATE), out], { signal })
 }
 
 const playsDirectly = (path: string, media: MediaInfo) =>
@@ -102,12 +122,17 @@ export async function playable(
   const proxy = join(cacheDir(), `${id}-${Math.round(info.mtimeMs)}.mp4`)
   if (await stat(proxy).catch(() => null)) return proxy
   const partial = `${proxy}.parcial.mp4`
-  await run(
+  try {
+    await run(
     'ffmpeg',
     ['-v', 'error', '-y', '-i', path, '-vf', "scale='trunc(iw*min(1,720/min(iw,ih))/2)*2':-2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-progress', 'pipe:1', partial],
     { signal, onSeconds: (s) => onProgress?.(Math.min(1, s / media.duration)) }
-  )
-  await rename(partial, proxy)
+    )
+    await rename(partial, proxy)
+  } catch (error) {
+    await discard(partial)
+    throw error
+  }
   return proxy
 }
 
@@ -122,6 +147,8 @@ export async function burn(
   const { media } = project
   // Se trabaja en una carpeta temporal para no tener que escapar rutas dentro del filtro.
   const work = await mkdtemp(join(tmpdir(), 'subsub-'))
+  // Se escribe aparte y se renombra al final: cancelar no destruye una exportación anterior.
+  const partial = `${out}.parcial.mp4`
   try {
     await mkdir(join(work, 'fonts'))
     for (const file of await readdir(fontsDir())) {
@@ -138,13 +165,14 @@ export async function burn(
 
     await run(
       'ffmpeg',
-      ['-v', 'error', '-y', '-i', project.videoPath, '-map', '0:v:0', '-map', '0:a:0?', '-vf', filters.join(','), '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', ...(copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']), '-movflags', '+faststart', '-progress', 'pipe:1', out],
+      ['-v', 'error', '-y', '-i', project.videoPath, '-map', '0:v:0', '-map', '0:a:0?', '-vf', filters.join(','), '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', ...(copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']), '-movflags', '+faststart', '-progress', 'pipe:1', partial],
       { cwd: work, signal, onSeconds: (s) => onProgress?.(Math.min(1, s / media.duration)) }
     )
+    await rename(partial, out)
   } catch (error) {
-    await rm(out, { force: true })
+    await discard(partial)
     throw error
   } finally {
-    await rm(work, { recursive: true, force: true })
+    await discard(work)
   }
 }

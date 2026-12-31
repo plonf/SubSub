@@ -29,7 +29,8 @@ La primera vez se abre una guía corta; puedes volver a verla con **Ayuda**.
 
 La primera transcripción en cada idioma descarga su modelo de voz: unos 920 MB para español,
 480 MB para inglés y 490 MB para mezclado (español y mezclado comparten parte).
-Los proyectos se guardan solos y aparecen en **Recientes**.
+Los proyectos se guardan solos y aparecen en **Recientes**, donde también puedes eliminarlos. Si
+mueves o renombras un video, al abrir su proyecto podrás buscarlo.
 
 ## Claves opcionales (de pago por uso)
 

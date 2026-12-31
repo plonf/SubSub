@@ -4,11 +4,14 @@ import type { Display, Position, SubtitleStyle, Transition } from '../../../shar
 interface Props {
   style: SubtitleStyle
   display: Display
-  onChange: (style: SubtitleStyle) => void
+  /** `group` junta en un solo paso de deshacer los movimientos de un mismo control. */
+  onChange: (style: SubtitleStyle, group?: string) => void
+  longLines: number
+  onSplitLong: () => void
 }
 
-export function StylePanel({ style, display, onChange }: Props) {
-  const set = <K extends keyof SubtitleStyle>(key: K, value: SubtitleStyle[K]) => onChange({ ...style, [key]: value })
+export function StylePanel({ style, display, onChange, longLines, onSplitLong }: Props) {
+  const set = <K extends keyof SubtitleStyle>(key: K, value: SubtitleStyle[K]) => onChange({ ...style, [key]: value }, `style-${key}`)
 
   const slider = (label: string, key: 'fontSize' | 'outlineWidth' | 'shadow' | 'margin' | 'boxOpacity' | 'secondaryScale', min: number, max: number, step = 1) => (
     <label>
@@ -43,6 +46,13 @@ export function StylePanel({ style, display, onChange }: Props) {
           </button>
         ))}
       </div>
+
+      {longLines > 0 && (
+        <div className="long-lines">
+          <span>{longLines === 1 ? 'Una línea ocupa' : `${longLines} líneas ocupan`} más de dos renglones.</span>
+          <button onClick={onSplitLong}>Partirlas</button>
+        </div>
+      )}
 
       <label>
         <span>Fuente</span>

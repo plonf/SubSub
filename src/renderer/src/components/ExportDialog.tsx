@@ -1,3 +1,4 @@
+import { useEscape } from '../useEscape'
 import { useState } from 'react'
 import type { ExportKind, Project, Resolution } from '../../../shared/types'
 import type { Run } from '../App'
@@ -23,6 +24,7 @@ export function ExportDialog({ project, pending, run, onClose }: Props) {
   const [kind, setKind] = useState<ExportKind>('video')
   const [resolution, setResolution] = useState<Resolution>('original')
   const [saved, setSaved] = useState('')
+  useEscape(onClose)
 
   const save = async () => {
     setSaved('')

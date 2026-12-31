@@ -161,10 +161,13 @@ export interface Api {
   openVideo(path: string): Promise<OpenedVideo>
   pathForFile(file: File): string
   process(video: OpenedVideo, options: TranscribeOptions): Promise<ProcessResult>
-  translate(project: Project, to: Language, glossary: string): Promise<Project>
+  translate(project: Project, to: Language, glossary: string): Promise<ProcessResult>
   listProjects(): Promise<ProjectSummary[]>
   loadProject(id: string): Promise<LoadedProject>
   saveProject(project: Project): Promise<void>
+  /** Guarda antes de que la ventana se cierre. */
+  saveProjectNow(project: Project): void
+  deleteProject(id: string): Promise<void>
   export(request: ExportRequest): Promise<string | null>
   cancel(): Promise<void>
   showInFolder(path: string): Promise<void>

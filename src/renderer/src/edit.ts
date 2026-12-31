@@ -17,11 +17,28 @@ const splitText = (text: string, ratio: number): [string, string] => {
   return [words.slice(0, at).join(' '), words.slice(at).join(' ')]
 }
 
+function nearestSpace(text: string, at: number): number | null {
+  const spaces = [...text.matchAll(/\s+/g)].map((m) => m.index)
+  return spaces.length ? spaces.reduce((best, i) => (Math.abs(i - at) < Math.abs(best - at) ? i : best)) : null
+}
+
+/** Parte en dos, las veces que haga falta, las líneas que no caben en dos renglones. */
+export function splitLong(cues: Cue[], tooLong: (cue: Cue) => boolean): Cue[] {
+  return cues.flatMap((cue) => {
+    const parts = tooLong(cue) ? splitCue(cue, null) : null
+    return parts ? splitLong(parts, tooLong) : [cue]
+  })
+}
+
 /** Parte una línea en dos. "at" es la posición del cursor dentro del texto. */
 export function splitCue(cue: Cue, at: number | null): [Cue, Cue] | null {
   const total = cue.text.trim().split(/\s+/).length
   if (total < 2) return null
-  const usable = at != null && cue.text.slice(0, at).trim() && cue.text.slice(at).trim()
+  // Con el cursor al principio o al final se corta por la mitad; en mitad de una
+  // palabra, en el espacio más cercano.
+  const inside = (i: number) => !!cue.text.slice(0, i).trim() && !!cue.text.slice(i).trim()
+  if (at != null) at = inside(at) ? nearestSpace(cue.text, at) : null
+  const usable = at != null && inside(at)
   const [a, b] = usable ? [cue.text.slice(0, at!).trim(), cue.text.slice(at!).trim()] : splitText(cue.text, 0.5)
   const ratio = a.length / (a.length + b.length)
 

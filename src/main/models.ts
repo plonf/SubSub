@@ -2,9 +2,10 @@ import { net } from 'electron'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, rename, rm, stat, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
-import { once } from 'node:events'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import type { SpokenLanguage } from '../shared/types'
 import { modelsDir } from './paths'
 
@@ -103,18 +104,22 @@ async function download(
   const response = await net.fetch(item.url, { signal })
   if (!response.ok || !response.body) throw new Error(`No se pudo descargar el modelo (HTTP ${response.status}).`)
   const hash = createHash('sha256')
-  const file = createWriteStream(to)
   let received = 0
-  try {
+  async function* chunks() {
     for await (const chunk of response.body as any as AsyncIterable<Uint8Array>) {
       hash.update(chunk)
       received += chunk.length
       onProgress(Math.min(1, received / item.size))
-      if (!file.write(chunk)) await once(file, 'drain')
+      yield chunk
     }
-  } finally {
-    file.end()
-    await once(file, 'close')
+  }
+  try {
+    await pipeline(Readable.from(chunks(), { objectMode: false }), createWriteStream(to), { signal })
+  } catch (error) {
+    await rm(to, { force: true })
+    signal?.throwIfAborted()
+    if ((error as NodeJS.ErrnoException).code === 'ENOSPC') throw new Error('No queda espacio en el disco para el modelo de voz.')
+    throw error
   }
   if (hash.digest('hex') !== item.sha256) {
     await rm(to, { force: true })
@@ -137,6 +142,12 @@ function untar(archive: string, into: string, signal?: AbortSignal): Promise<voi
 
 async function install(model: Model, signal: AbortSignal | undefined, onProgress: (stage: string, value: number | null) => void) {
   const root = modelsDir()
+  // Hacen falta el archivo comprimido y, además, su contenido.
+  const disk = await statfs(root).catch(() => null)
+  const needed = model.size * 2.8
+  if (disk && disk.bavail * disk.bsize < needed) {
+    throw new Error(`Para el modelo de voz hacen falta unos ${(needed / 1e9).toFixed(1)} GB libres en el disco.`)
+  }
   const packed = join(root, 'modelo.tar.bz2')
   const staging = join(root, 'descomprimiendo')
   try {

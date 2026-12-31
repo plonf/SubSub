@@ -1,3 +1,4 @@
+import { useEscape } from '../useEscape'
 import { useState } from 'react'
 
 const STEPS = [
@@ -37,6 +38,8 @@ const FEATURES: [string, [string, string][]][] = [
       ['Inicio aquí / Fin aquí', 'Ajusta la línea al punto en que está el video.'],
       ['Dividir / Unir', 'Divide donde tengas el cursor del texto, o une con la línea siguiente.'],
       ['+ Línea', 'Agrega un subtítulo en un hueco.'],
+      ['▶ Oír', 'Reproduce solo esa línea. Puedes bajar la velocidad junto a la barra del video.'],
+      ['Partirlas', 'Si cambias a una letra grande, divide de una vez las líneas que no caben.'],
       ['Deshacer / Rehacer', 'Vuelve atrás sin miedo.']
     ]
   ],
@@ -59,11 +62,12 @@ const FEATURES: [string, [string, string][]][] = [
 export function Help({ firstTime, onClose }: { firstTime: boolean; onClose: () => void }) {
   const [step, setStep] = useState(0)
   const [all, setAll] = useState(false)
+  useEscape(onClose)
   const current = STEPS[step]
   const last = step === STEPS.length - 1
 
   return (
-    <div className="overlay" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+    <div className="overlay">
       <div className="dialog help" role="dialog" aria-modal="true" aria-label="Ayuda">
         {all ? (
           <>

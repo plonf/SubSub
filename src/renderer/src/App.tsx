@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { LoadedProject, Progress, PublicSettings } from '../../shared/types'
 import { Editor } from './components/Editor'
 import { Help } from './components/Help'
@@ -32,6 +32,19 @@ export function App() {
     void window.api.getSettings().then(setSettings)
     return window.api.onProgress(setProgress)
   }, [])
+
+  // Tiempo restante, calculado con el ritmo de la etapa actual.
+  const stage = useRef({ name: '', since: 0, from: 0 })
+  let remaining = ''
+  if (progress?.value != null) {
+    if (stage.current.name !== progress.stage) stage.current = { name: progress.stage, since: Date.now(), from: progress.value }
+    const { since, from } = stage.current
+    const elapsed = (Date.now() - since) / 1000
+    if (elapsed > 3 && progress.value > from) {
+      const left = (elapsed / (progress.value - from)) * (1 - progress.value)
+      remaining = left > 90 ? `faltan unos ${Math.round(left / 60)} min` : `faltan unos ${Math.max(1, Math.round(left))} s`
+    }
+  }
 
   /** Ejecuta un trabajo largo mostrando el avance y los errores. */
   const run: Run = async (work) => {
@@ -69,6 +82,7 @@ export function App() {
           onClose={() => setLoaded(null)}
           onSettings={() => setShowSettings(true)}
           onHelp={() => setHelp('asked')}
+          notify={setMessages}
         />
       ) : (
         <Home settings={settings} run={run} open={open} onSettings={() => setShowSettings(true)} onHelp={() => setHelp('asked')} />
@@ -101,7 +115,11 @@ export function App() {
           <div className="dialog progress">
             <p>{progress?.stage ?? 'Un momento…'}</p>
             <progress value={progress?.value ?? undefined} max={1} />
-            {progress?.value != null && <span>{Math.round(progress.value * 100)} %</span>}
+            {progress?.value != null && (
+              <span>
+                {Math.round(progress.value * 100)} %{remaining && ` · ${remaining}`}
+              </span>
+            )}
             <button onClick={() => void window.api.cancel()}>Cancelar</button>
           </div>
         </div>

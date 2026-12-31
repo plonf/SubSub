@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Project, ProjectSummary } from '../shared/types'
-import { projectsDir } from './paths'
+import { cacheDir, projectsDir } from './paths'
 
-export const projectId = (videoPath: string) => createHash('sha1').update(videoPath).digest('hex').slice(0, 16)
+const hash = (text: string) => createHash('sha1').update(text).digest('hex').slice(0, 16)
 
 const fileFor = (id: string, suffix = '.json') => {
   if (!/^[0-9a-f]{16}$/.test(id)) throw new Error('Identificador de proyecto no válido.')
@@ -26,6 +27,14 @@ function writeSafely(path: string, content: string): Promise<void> {
 
 export const saveProject = (project: Project) =>
   writeSafely(fileFor(project.id), JSON.stringify({ ...project, updatedAt: Date.now() }))
+
+/** Para el cierre de la ventana, cuando ya no se puede esperar a una escritura asíncrona. */
+export function saveProjectNow(project: Project): void {
+  mkdirSync(projectsDir(), { recursive: true })
+  const path = fileFor(project.id)
+  writeFileSync(`${path}.cierre`, JSON.stringify({ ...project, updatedAt: Date.now() }), 'utf8')
+  renameSync(`${path}.cierre`, path)
+}
 
 export const savePeaks = (id: string, peaks: number[]) => writeSafely(fileFor(id, '.peaks'), JSON.stringify(peaks))
 
@@ -50,4 +59,43 @@ export async function listProjects(): Promise<ProjectSummary[]> {
     .filter((p): p is Project => !!p)
     .map(({ id, name, videoPath, updatedAt }) => ({ id, name, videoPath, updatedAt }))
     .sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/**
+ * Identificador del proyecto de un video: el que ya tenga, o uno nuevo que no pise
+ * el de otro video que antes estuvo en esa misma ruta y luego se movió.
+ */
+export async function idFor(videoPath: string): Promise<string> {
+  const projects = await listProjects()
+  const own = projects.find((p) => p.videoPath === videoPath)
+  if (own) return own.id
+  let id = hash(videoPath)
+  for (let n = 2; projects.some((p) => p.id === id); n++) id = hash(`${videoPath}#${n}`)
+  return id
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  await rm(fileFor(id), { force: true })
+  await rm(fileFor(id, '.peaks'), { force: true })
+  const copies = await readdir(cacheDir()).catch(() => [] as string[])
+  await Promise.all(copies.filter((n) => n.startsWith(`${id}-`)).map((n) => rm(join(cacheDir(), n), { force: true })))
+}
+
+const CACHE_LIMIT = 5 * 1024 ** 3
+
+/** Borra copias a medias y, si la vista previa ocupa demasiado, las más antiguas. */
+export async function trimCache(limit = CACHE_LIMIT): Promise<void> {
+  const names = await readdir(cacheDir()).catch(() => [] as string[])
+  const files = await Promise.all(
+    names.map(async (name) => {
+      const path = join(cacheDir(), name)
+      const info = await stat(path)
+      return { path, size: info.size, time: info.mtimeMs, partial: name.endsWith('.parcial.mp4') }
+    })
+  )
+  let total = 0
+  for (const file of files.sort((a, b) => b.time - a.time)) {
+    if (!file.partial) total += file.size
+    if (file.partial || total > limit) await rm(file.path, { force: true })
+  }
 }

@@ -91,6 +91,21 @@ export function Preview({ videoRef, videoUrl, ass, time, duration, playing, onTo
         <span>
           {formatTime(time)} / {formatTime(duration)}
         </span>
+        <select
+          aria-label="Velocidad"
+          title="Velocidad de reproducción"
+          defaultValue="1"
+          onChange={(e) => {
+            const video = videoRef.current!
+            video.defaultPlaybackRate = video.playbackRate = Number(e.target.value)
+          }}
+        >
+          <option value="0.5">0,5×</option>
+          <option value="0.75">0,75×</option>
+          <option value="1">1×</option>
+          <option value="1.5">1,5×</option>
+          <option value="2">2×</option>
+        </select>
       </div>
     </div>
   )

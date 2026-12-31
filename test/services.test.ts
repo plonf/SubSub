@@ -8,7 +8,7 @@ import type { Cue } from '../src/shared/types'
 const fetch = vi.fn()
 vi.mock('electron', () => ({ net: { fetch: (...args: unknown[]) => fetch(...args) } }))
 
-const { reviewCues, translateCues } = await import('../src/main/llm')
+const { Incomplete, reviewCues, translateCues } = await import('../src/main/llm')
 const { transcribeElevenLabs } = await import('../src/main/transcribe/elevenlabs')
 
 function claudeReply(text: string, stop = 'end_turn'): Response {
@@ -51,9 +51,20 @@ describe('Claude', () => {
     expect(JSON.parse(fetch.mock.calls[0][1].body).fallbacks).toBeUndefined()
   })
 
-  it('avisa si la respuesta quedó incompleta', async () => {
-    fetch.mockResolvedValueOnce(claudeReply('{"lines":[', 'max_tokens'))
+  it('reintenta una vez y avisa si la respuesta sigue incompleta', async () => {
+    fetch.mockImplementation(async () => claudeReply('{"lines":[', 'max_tokens'))
     await expect(translateCues([cue('a', 'hola')], 'en', context)).rejects.toThrow('max_tokens')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('conserva los lotes ya traducidos si falla uno posterior', async () => {
+    const cues = Array.from({ length: 61 }, (_, i) => cue(`c${i}`, 'hola'))
+    const first = JSON.stringify({ lines: cues.slice(0, 60).map((c) => ({ id: c.id, text: 'hello' })) })
+    fetch.mockResolvedValueOnce(claudeReply(first)).mockImplementation(async () => claudeReply('{', 'max_tokens'))
+    const error = await translateCues(cues, 'en', context).catch((e) => e)
+    expect(error).toBeInstanceOf(Incomplete)
+    expect([error.done, error.total]).toEqual([60, 61])
+    expect([error.cues[0].translation, error.cues[60].translation]).toEqual(['hello', undefined])
   })
 })
 

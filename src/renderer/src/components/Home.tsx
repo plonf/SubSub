@@ -41,6 +41,15 @@ export function Home({ settings, run, open, onSettings, onHelp }: Props) {
     void window.api.listProjects().then(setProjects)
   }, [])
 
+  // Al agregar la clave en Ajustes, corregir queda marcado como si ya la hubiera tenido.
+  useEffect(() => setReview(settings.hasAnthropicKey), [settings.hasAnthropicKey])
+
+  const remove = async (project: ProjectSummary) => {
+    if (!confirm(`¿Eliminar los subtítulos de «${project.name}»? El video no se borra.`)) return
+    await window.api.deleteProject(project.id)
+    setProjects(await window.api.listProjects())
+  }
+
   const choose = async (get: () => Promise<OpenedVideo | null>) => {
     const chosen = await run(get)
     if (chosen) setVideo(chosen)
@@ -94,11 +103,16 @@ export function Home({ settings, run, open, onSettings, onHelp }: Props) {
           {projects.length > 0 && (
             <section className="recent">
               <h2>Recientes</h2>
-              {projects.slice(0, 8).map((p) => (
-                <button key={p.id} onClick={() => void open(p.id)} title={p.videoPath}>
-                  <span>{p.name}</span>
-                  <time>{new Date(p.updatedAt).toLocaleDateString('es')}</time>
-                </button>
+              {projects.map((p) => (
+                <div key={p.id}>
+                  <button onClick={() => void open(p.id)} title={p.videoPath}>
+                    <span>{p.name}</span>
+                    <time>{new Date(p.updatedAt).toLocaleDateString('es')}</time>
+                  </button>
+                  <button aria-label={`Eliminar ${p.name}`} title="Eliminar sus subtítulos" onClick={() => void remove(p)}>
+                    ✕
+                  </button>
+                </div>
               ))}
             </section>
           )}
@@ -177,6 +191,7 @@ export function Home({ settings, run, open, onSettings, onHelp }: Props) {
           <label className="column">
             Nombres y términos especiales (opcional)
             <textarea rows={2} value={glossary} onChange={(e) => setGlossary(e.target.value)} placeholder="Marcas, apellidos, tecnicismos…" />
+            <small>Claude y ElevenLabs los usan para escribirlos bien. En tu computadora solo evita que se cambien.</small>
           </label>
 
           <div className="actions">

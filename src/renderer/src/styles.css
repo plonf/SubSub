@@ -53,7 +53,8 @@ small { display: block; font-size: 12px; }
 .dropzone span { color: var(--muted); }
 .dropzone.dragging { border-color: var(--accent-soft); }
 .recent { display: flex; flex-direction: column; gap: 6px; }
-.recent button { display: flex; justify-content: space-between; gap: 12px; text-align: left; }
+.recent > div { display: flex; gap: 6px; }
+.recent button:first-child { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: 12px; text-align: left; }
 .recent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent time { color: var(--muted); }
 .setup { display: flex; flex-direction: column; gap: 14px; }
@@ -153,3 +154,7 @@ label.inline { display: flex; align-items: center; gap: 6px; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; }
   .success i { display: none; }
 }
+
+.long-lines { display: flex; flex-direction: column; gap: 6px; color: var(--warn); font-size: 12px; }
+.cues label { display: block; }
+.transport select { padding: 3px 6px; }
