@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { redistribute } from '../src/renderer/src/edit'
 import { applyProfile, PROFILES } from '../src/renderer/src/profiles'
 import { subtitleBox, toAss } from '../src/shared/ass'
+import { cameraAt, cropCommands, cropFraction, follow, pathAt, sliceKeys, view } from '../src/shared/reframe'
 import { EMOJIS, emojiFor } from '../src/shared/emoji'
 import { assignSpeakers } from '../src/shared/speakers'
 import { findCuts, retimed, shift, slice, stripFillers } from '../src/shared/cuts'
@@ -238,5 +239,57 @@ describe('personas y emojis', () => {
   it('no junta en una línea lo que dicen dos personas', () => {
     const lines = [{ ...cue('a', 0, 'hola que'), speaker: 0 }, { ...cue('b', 2, 'tal estás'), speaker: 1 }]
     expect(redistribute(lines, null, () => false)).toHaveLength(2)
+  })
+})
+
+describe('vertical automático', () => {
+  const media = { duration: 10, width: 1920, height: 1080, videoCodec: 'h264', audioCodec: 'aac' }
+  const crop = cropFraction(media)
+  const project = (keys: [number, number][], cues: object[] = []) =>
+    ({ media, display: 'original', style: DEFAULT_STYLE, cues, reframe: { keys, people: [] } }) as unknown as Project
+  /** Dos personas; en cada segundo habla la que diga `who`. */
+  const scene = (who: (second: number) => number) =>
+    Array.from({ length: 60 }, (_, i) =>
+      [
+        { id: 1, x: 0.25, size: 0.12, motion: who(i / 6) === 1 ? 12 : 1 },
+        { id: 2, x: 0.75, size: 0.1, motion: who(i / 6) === 2 ? 12 : 1 }
+      ]
+    )
+
+  it('toma una franja 9:16 y sale a 1080 × 1920', () => {
+    expect(crop).toBeCloseTo(608 / 1920)
+    expect(view(project([])).media).toMatchObject({ width: 1080, height: 1920 })
+  })
+
+  it('corta a quien empieza a hablar', () => {
+    const { keys, people } = follow(scene((t) => (t < 5 ? 1 : 2)), { fps: 6, crop })
+    expect(pathAt(keys, 2)).toBeCloseTo(0.25)
+    expect(pathAt(keys, 7)).toBeCloseTo(0.75)
+    // El cambio es un corte: no hay posiciones intermedias.
+    for (let t = 0; t < 10; t += 0.05) expect([0.25, 0.75]).toContain(Math.round(pathAt(keys, t) * 100) / 100)
+    expect(people).toEqual([0.25, 0.75])
+  })
+
+  it('sin voz no cambia de persona, y al principio elige la cara más grande', () => {
+    const { keys } = follow(scene(() => 2), { fps: 6, crop, speech: [] })
+    expect(pathAt(keys, 8)).toBeCloseTo(0.25)
+  })
+
+  it('el encuadre de la línea manda y no se sale del video', () => {
+    const own = project([[0, 0.5]], [{ start: 2, end: 4, focus: 0.99 }])
+    expect(cameraAt(own, 1)).toBeCloseTo(0.5)
+    expect(cameraAt(own, 3)).toBeCloseTo(1 - crop / 2)
+  })
+
+  it('escribe órdenes solo cuando la franja se mueve', () => {
+    const { first, commands } = cropCommands(project([[0, 0.25], [2, 0.25], [2, 0.75]]), 1920, 608)
+    expect(first).toBe(176)
+    expect(commands.split('\n')).toEqual(['1.9833 crop x 1136;'])
+  })
+
+  it('un clip conserva su recorrido', () => {
+    const keys = sliceKeys([[0, 0.25], [5, 0.25], [5, 0.75]], { start: 4, end: 8 })
+    expect(pathAt(keys, 0)).toBe(0.25)
+    expect(pathAt(keys, 2)).toBe(0.75)
   })
 })

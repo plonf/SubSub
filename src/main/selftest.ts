@@ -8,6 +8,7 @@ import { emojiFor } from '../shared/emoji'
 import { assignSpeakers } from '../shared/speakers'
 import { toSrt } from '../shared/srt'
 import { PRESETS } from '../shared/styles'
+import { findFraming } from './faces'
 import { burn, cover, probe } from './ffmpeg'
 import { ensureModels, modelPaths } from './models'
 import { binary } from './paths'
@@ -64,6 +65,20 @@ export async function selfTest(dir: string): Promise<void> {
     const saved = media.duration - (await probe(short)).duration
     log(`Recortado: ${saved.toFixed(2)} s menos`)
     if (Math.abs(saved - 2) > 0.2) throw new Error('El recorte no quitó lo esperado.')
+    // El video de prueba no tiene caras: basta con ver que el detector arranca y lo dice.
+    const found = await findFraming(project, signal, () => {}).then(
+      () => 'encontró caras donde no hay',
+      (e: Error) => e.message
+    )
+    log(`Detector de caras: ${found}`)
+    if (!/ninguna cara/.test(found)) throw new Error('El detector de caras no funcionó.')
+
+    const vertical = join(dir, 'muestra-vertical.mp4')
+    const keys: [number, number][] = [[0, 0.3], [1, 0.3], [1, 0.7]]
+    await burn({ ...decorated, reframe: { keys, people: [] } }, vertical, 'original', { signal, cuts: [{ start: 2, end: 3 }] })
+    const size = await probe(vertical)
+    log(`Vertical: ${size.width}×${size.height}`)
+    if (size.width !== 1080 || size.height !== 1920) throw new Error('El vertical no salió con las medidas esperadas.')
     log('AUTOPRUEBA CORRECTA')
   } catch (error) {
     code = 1

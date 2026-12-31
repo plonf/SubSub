@@ -33,6 +33,10 @@ La primera vez se abre una guía corta; puedes volver a verla con **Ayuda**.
 6. Pulsa **Exportar**: video MP4, SRT, VTT, ASS o texto, varios a la vez y en cada idioma. El botón
    del rayo (Ctrl+E o ⌘E) repite la última exportación en la misma carpeta.
 
+Para pasar un video horizontal a vertical: **Herramientas → Vertical automático**. La cámara sigue a
+quien mueve la boca y, en la duda, a la cara más grande; en cada línea puedes forzar izquierda, centro
+o derecha.
+
 En **Herramientas**: buscar y reemplazar, recortar silencios y muletillas, aplicar un guion, sacar
 clips, escribir los textos para publicar, dar un color a cada persona, poner el logo de tu canal y
 crear la portada con título. También puedes importar un SRT o VTT ya hecho, y activar los **emojis**
@@ -63,11 +67,9 @@ La suscripción de claude.ai no incluye el uso de la API: se paga aparte.
 - Los videos HDR (algunos iPhone) pueden exportarse con colores apagados.
 - En Mac, solo chips M1 o posteriores.
 - Las zonas seguras de Reels, TikTok y Shorts son medidas aproximadas.
-- Distinguir quién habla es una estimación: conviene revisar los colores.
-
-## Lo que viene
-
-- Conversión de horizontal a vertical siguiendo a quien habla.
+- Distinguir quién habla es una estimación, tanto en los colores como en el vertical automático:
+  conviene revisar el resultado.
+- El vertical automático recorta una franja del video: pierde los lados y, desde 1080p, se amplía.
 
 ## Para desarrollo
 
@@ -92,5 +94,7 @@ Cada cambio en `main` compila los instaladores, los prueba y los publica
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0),
 NVIDIA Parakeet TDT 0.6B v2 y v3 y FastConformer en español (CC-BY-4.0), Silero VAD (MIT) y las fuentes Poppins, Montserrat,
 Lato, Anton y Bebas Neue (SIL OFL, licencias en `resources/fonts`). Para separar voces,
-pyannote segmentation 3.0 (MIT) y CAM++ de 3D-Speaker (Apache-2.0). Los emojis son imágenes de
+pyannote segmentation 3.0 (MIT) y CAM++ de 3D-Speaker (Apache-2.0). Para el vertical automático,
+[Ultra-Light-Fast-Generic-Face-Detector](https://github.com/Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB) (MIT)
+sobre ONNX Runtime (MIT). Los emojis son imágenes de
 [Noto Emoji](https://github.com/googlefonts/noto-emoji) (Apache-2.0).

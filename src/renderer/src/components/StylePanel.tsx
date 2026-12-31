@@ -20,6 +20,9 @@ interface Props {
   onProfile: (profile: Profile) => void
   emojis: boolean
   onEmojis: (on: boolean) => void
+  /** Va para redes y sigue siendo horizontal. */
+  suggestVertical: boolean
+  onVertical: () => void
 }
 
 const WORDS: [string, number | null][] = [
@@ -100,6 +103,12 @@ export function StylePanel(props: Props) {
         </div>
         <small>Cambia estilo, líneas, zonas y formatos de una vez.</small>
       </div>
+      {props.suggestVertical && (
+        <div className="long-lines">
+          <span>El video es horizontal.</span>
+          <button onClick={props.onVertical}>Hacerlo vertical</button>
+        </div>
+      )}
       <h2>Estilo</h2>
       <div className="presets">
         {PRESETS.map((p) => (

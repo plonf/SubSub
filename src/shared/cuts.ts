@@ -1,4 +1,5 @@
 // Recortes de silencios y muletillas: qué tramos se quitan y cómo quedan los tiempos.
+import { sliceKeys } from './reframe'
 import { PEAK_SECONDS, type Cue, type CutSettings, type Project, type Span } from './types'
 import { bare, tokens } from './timing'
 
@@ -116,6 +117,7 @@ export function slice(project: Project, { start, end }: Span): Project {
   return {
     ...project,
     media: { ...project.media, duration: end - start },
+    reframe: project.reframe && { ...project.reframe, keys: sliceKeys(project.reframe.keys, { start, end }) },
     cues: project.cues
       .filter((c) => c.end > start && c.start < end)
       .map((c) => ({

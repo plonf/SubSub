@@ -1,5 +1,6 @@
 // Perfiles por destino: estilo, palabras por línea, zonas seguras y formatos de una vez.
 import { shownText } from '../../shared/checks'
+import { view } from '../../shared/reframe'
 import { maxCharsPerLine, wrapText } from '../../shared/segment'
 import { PRESETS } from '../../shared/styles'
 import type { Cue, Destination, ExportKind, Project, Resolution, SubtitleStyle } from '../../shared/types'
@@ -63,7 +64,7 @@ export function profileStyle(profile: Profile): SubtitleStyle {
 /** Reparte las líneas y marca el destino; el estilo se sustituye entero. */
 export function applyProfile(project: Project, profile: Profile): Project {
   const style = profileStyle(profile)
-  const { width, height } = project.media
+  const { width, height } = view(project).media
   const maxChars = maxCharsPerLine(width, height, style.fontSize)
   const tooLong = (cue: Cue) => wrapText(shownText(cue, project.display), maxChars).length > 2
   const cues = redistribute(project.cues, profile.maxWords, tooLong)

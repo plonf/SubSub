@@ -25,7 +25,10 @@ interface Props {
   onSeek: (time: number) => void
   onPlaying: (playing: boolean) => void
   onError: () => void
+  /** Medidas de salida: las verticales si hay reencuadre. */
   media: MediaInfo
+  /** Franja que se ve del video original: centro y ancho, en fracciones. */
+  crop: { x: number; width: number } | null
   style: SubtitleStyle
   onMargin: (margin: number) => void
   /** El emoji de la línea en pantalla: centro y tamaño en fracciones del video. */
@@ -49,13 +52,11 @@ interface Props {
 const fontUrl = (file: string) => new URL(`/fonts/${file}`, 'app://subsub').href
 
 /** En pausa el visor no se redibuja solo: hay que pedírselo. */
-async function repaint(instance: JASSUB, video: HTMLVideoElement) {
+async function repaint(instance: JASSUB, video: HTMLVideoElement, size: { width: number; height: number } | null) {
   await instance.ready
   if (!video.videoWidth) return
-  await instance.manualRender(
-    { expectedDisplayTime: performance.now(), mediaTime: video.currentTime, width: video.videoWidth, height: video.videoHeight },
-    true
-  )
+  const { width, height } = size ?? { width: video.videoWidth, height: video.videoHeight }
+  await instance.manualRender({ expectedDisplayTime: performance.now(), mediaTime: video.currentTime, width, height }, true)
 }
 
 /** El mismo sitio que ocupará al exportar: margen del 4 % del lado menor. */
@@ -76,7 +77,7 @@ function logoStyle(logo: LogoPlace, frame: { left: number; top: number; width: n
 /** Video con los subtítulos dibujados por libass, el mismo motor que usa la exportación. */
 export function Preview(props: Props) {
   const { videoRef, videoUrl, ass, time, duration, playing, onToggle, onSeek, onPlaying, onError, media, style } = props
-  const { zone, onZone, box, onMove, emoji, logo } = props
+  const { zone, onZone, box, onMove, emoji, logo, crop } = props
   const stage = useRef<HTMLDivElement>(null)
   /** Dónde queda el video dentro del recuadro negro. */
   const [frame, setFrame] = useState({ left: 0, top: 0, width: 0, height: 0 })
@@ -144,10 +145,19 @@ export function Preview(props: Props) {
   const renderer = useRef<JASSUB | null>(null)
   const track = useRef(ass)
   track.current = ass
+  /** Con reencuadre los subtítulos van en su propio lienzo, con la forma de salida. */
+  const sheet = useRef<HTMLDivElement>(null)
+  const vertical = !!crop
 
   useEffect(() => {
+    const video = videoRef.current!
+    let canvas: HTMLCanvasElement | null = null
+    if (vertical) {
+      canvas = document.createElement('canvas')
+      sheet.current!.appendChild(canvas)
+    }
     const instance = new JASSUB({
-      video: videoRef.current!,
+      ...(canvas ? { canvas } : { video }),
       subContent: track.current,
       fonts: FONTS.flatMap((f) => f.files.map(fontUrl)),
       defaultFont: 'poppins',
@@ -155,17 +165,34 @@ export function Preview(props: Props) {
       queryFonts: false
     })
     renderer.current = instance
-    const video = videoRef.current!
-    const redraw = () => void repaint(instance, video)
+    const size = canvas ? { width: media.width, height: media.height } : null
+    if (size) {
+      instance._videoWidth = size.width
+      instance._videoHeight = size.height
+    }
+    const redraw = () => void repaint(instance, video, size)
     video.addEventListener('seeked', redraw)
     video.addEventListener('loadeddata', redraw)
+    // Sin estar atado al video, hay que avisarle de cada cuadro.
+    let frameId = 0
+    const each = (_now: number, data: VideoFrameCallbackMetadata) => {
+      void instance.manualRender({ ...data, ...size! })
+      frameId = video.requestVideoFrameCallback(each)
+    }
+    if (size) {
+      void instance.ready.then(() => {
+        redraw()
+        if (renderer.current === instance) frameId = video.requestVideoFrameCallback(each)
+      })
+    }
     return () => {
       video.removeEventListener('seeked', redraw)
       video.removeEventListener('loadeddata', redraw)
+      video.cancelVideoFrameCallback(frameId)
       renderer.current = null
       void instance.destroy()
     }
-  }, [videoRef, videoUrl])
+  }, [videoRef, videoUrl, vertical])
 
   useEffect(() => {
     const instance = renderer.current
@@ -174,25 +201,39 @@ export function Preview(props: Props) {
     void instance.ready.then(async () => {
       if (stale) return
       await instance.renderer.setTrack(ass)
-      await repaint(instance, videoRef.current!)
+      await repaint(instance, videoRef.current!, vertical ? media : null)
     })
     return () => {
       stale = true
     }
   }, [ass, videoRef])
 
+  /** El video completo, desplazado detrás de la ventana vertical. */
+  const cropped: CSSProperties | undefined = crop
+    ? {
+        width: frame.width / crop.width,
+        height: frame.height,
+        left: -(crop.x - crop.width / 2) * (frame.width / crop.width),
+        objectFit: 'fill'
+      }
+    : undefined
+
   return (
     <div className="preview">
       <div className="stage" ref={stage}>
-        <video
-          ref={videoRef}
-          src={videoUrl}
-          crossOrigin="anonymous"
-          onClick={onToggle}
-          onPlay={() => onPlaying(true)}
-          onPause={() => onPlaying(false)}
-          onError={onError}
-        />
+        <div className="screen" style={crop ? frame : undefined}>
+          <video
+            ref={videoRef}
+            src={videoUrl}
+            style={cropped}
+            crossOrigin="anonymous"
+            onClick={onToggle}
+            onPlay={() => onPlaying(true)}
+            onPause={() => onPlaying(false)}
+            onError={onError}
+          />
+          <div className="sheet" ref={sheet} />
+        </div>
         {area && (
           <div className="zones" style={frame} aria-hidden>
             <i style={{ top: 0, left: 0, right: 0, height: `${area.top}%` }} />

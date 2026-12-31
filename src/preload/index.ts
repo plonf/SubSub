@@ -33,6 +33,7 @@ const api: Api = {
   cancel: () => call('job:cancel'),
   showInFolder: (path) => call('shell:show', path),
   chooseLogo: () => call('logo:choose'),
+  findFraming: (project) => call('faces:find', project),
   removeLogo: () => call('logo:remove'),
   findSpeakers: (project, people) => call('speakers:find', project, people),
   previewCover: (project, cover) => call('cover:preview', project, cover),

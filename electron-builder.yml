@@ -7,13 +7,22 @@ directories:
 files:
   - out/**
   - package.json
+  # Del motor de caras solo se usa la versión para Node.
+  - '!node_modules/onnxruntime-web/dist/*.map'
+  - '!node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{asyncify,jsep,jspi}.*'
+  - '!node_modules/onnxruntime-web/dist/ort.{all,jspi,webgl,webgpu,wasm,bundle}*'
+  - '!node_modules/onnxruntime-web/dist/ort.{js,mjs,min.js,min.mjs}'
+  - '!node_modules/onnxruntime-web/{lib,types,docs}/**'
 asarUnpack:
   - node_modules/sherpa-onnx-*/**
+  - node_modules/onnxruntime-web/**
 extraResources:
   - from: resources/fonts
     to: fonts
   - from: resources/emoji
     to: emoji
+  - from: resources/face
+    to: face
 npmRebuild: false
 
 win:

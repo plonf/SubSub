@@ -1,6 +1,7 @@
-// Logo del canal, color por persona y portada.
+// Logo del canal, color por persona, portada y vertical automático.
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { canReframe } from '../../../shared/reframe'
 import { assignSpeakers } from '../../../shared/speakers'
 import { PRESETS } from '../../../shared/styles'
 import type { CoverOptions, LogoPlace, Position, Project, PublicSettings } from '../../../shared/types'
@@ -272,6 +273,70 @@ export function CoverDialog({ project, time, run, notify, onClose }: CoverProps)
           </button>
         }
         cancel={<button onClick={onClose}>Cancelar</button>}
+      />
+    </Dialog>
+  )
+}
+
+interface VerticalProps {
+  project: Project
+  run: Run
+  onChange: (reframe: Project['reframe']) => void
+  onClose: () => void
+}
+
+/** De horizontal a vertical, recortando una franja que sigue a quien habla. */
+export function VerticalDialog({ project, run, onChange, onClose }: VerticalProps) {
+  const find = async () => {
+    const reframe = await run(() => window.api.findFraming(project))
+    if (!reframe) return
+    onChange(reframe)
+    onClose()
+  }
+  const fixed = () => {
+    onChange({ keys: [[0, 0.5]], people: [] })
+    onClose()
+  }
+  const usable = canReframe(project.media)
+
+  return (
+    <Dialog title="Vertical automático" onClose={onClose}>
+      {!usable ? (
+        <p>Este video ya es vertical: no hace falta recortarlo.</p>
+      ) : (
+        <p>
+          Recorta una franja 9:16 para Reels, TikTok y Shorts. La cámara sigue a quien mueve la boca y, en la duda, a la cara más grande. Es una
+          estimación: en cada línea puedes elegir izquierda, centro o derecha.
+        </p>
+      )}
+      <Actions
+        main={
+          usable ? (
+            <button className="primary" onClick={() => void find()}>
+              {project.reframe ? 'Volver a analizar' : 'Seguir a quien habla'}
+            </button>
+          ) : (
+            <button className="primary" onClick={onClose}>
+              Entendido
+            </button>
+          )
+        }
+        cancel={usable ? <button onClick={onClose}>Cancelar</button> : undefined}
+        extra={
+          usable &&
+          (project.reframe ? (
+            <button
+              onClick={() => {
+                onChange(undefined)
+                onClose()
+              }}
+            >
+              Volver a horizontal
+            </button>
+          ) : (
+            <button onClick={fixed}>Solo centrar</button>
+          ))
+        }
       />
     </Dialog>
   )

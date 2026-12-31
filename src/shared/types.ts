@@ -27,6 +27,8 @@ export interface Cue {
   pos?: Point
   /** Persona que la dice: posición en `Project.speakers`. */
   speaker?: number
+  /** Centro del encuadre vertical mientras dura la línea; sin definir, automático. */
+  focus?: number
   /** Emoji elegido a mano; vacío si se quitó. Sin definir, decide la app. */
   emoji?: string
 }
@@ -113,6 +115,15 @@ export interface Project {
   /** Poner un emoji a las palabras conocidas. */
   emojis?: boolean
   logo?: LogoPlace
+  /** Recorte vertical de un video horizontal. */
+  reframe?: Reframe
+}
+
+export interface Reframe {
+  /** Recorrido de la cámara: [segundo, centro como fracción del ancho]. */
+  keys: [number, number][]
+  /** Sitios donde suele haber alguien, de izquierda a derecha. */
+  people: number[]
 }
 
 export interface Speaker {
@@ -291,6 +302,7 @@ export interface Api {
   cancel(): Promise<void>
   showInFolder(path: string): Promise<void>
   chooseLogo(): Promise<PublicSettings | null>
+  findFraming(project: Project): Promise<Reframe>
   removeLogo(): Promise<PublicSettings>
   /** Separa las voces; `people` es cuántas hay, o null si no se sabe. */
   findSpeakers(project: Project, people: number | null): Promise<Turn[]>

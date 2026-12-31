@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { toAss } from '../shared/ass'
 import { emojiFor, emojiPlace } from '../shared/emoji'
+import { cameraAt, cropCommands, cropFraction, cropLeft, outputSize, view } from '../shared/reframe'
 import { PEAK_SECONDS, type CoverOptions, type MediaInfo, type Project, type Resolution, type Span } from '../shared/types'
 import { binary, cacheDir, emojiDir, fontsDir, logoFile } from './paths'
 
@@ -240,7 +241,8 @@ async function prepare(work: string): Promise<void> {
 }
 
 /** Un cuadro del video con un título grande, para usarlo de portada. */
-export async function cover(project: Project, options: CoverOptions, out: string, maxHeight?: number): Promise<void> {
+export async function cover(source: Project, options: CoverOptions, out: string, maxHeight?: number): Promise<void> {
+  const project = view(source)
   const { media } = project
   const work = await mkdtemp(join(tmpdir(), 'subsub-'))
   try {
@@ -251,9 +253,11 @@ export async function cover(project: Project, options: CoverOptions, out: string
     await writeFile(join(work, 'subs.ass'), toAss(sheet), 'utf8')
     const layers = await stickers(sheet, work, media.width, media.height)
     const shrink = maxHeight && media.height > maxHeight ? [`scale=-2:${maxHeight}`] : []
-    const graph = composed([`scale=${media.width}:${media.height}`, 'setsar=1', 'ass=subs.ass:fontsdir=fonts'], layers, [...shrink, 'format=yuvj420p'], 'v')
-    await writeFile(join(work, 'filtros.txt'), graph.join(';\n'), 'utf8')
     const at = Math.max(0, Math.min(options.time, media.duration - 0.1))
+    const framing = source.reframe ? await reframed(source, work, at) : []
+    const video = [...framing, `scale=${media.width}:${media.height}`, 'setsar=1', 'ass=subs.ass:fontsdir=fonts']
+    const graph = composed(video, layers, [...shrink, 'format=yuvj420p'], 'v')
+    await writeFile(join(work, 'filtros.txt'), graph.join(';\n'), 'utf8')
     await run(
       'ffmpeg',
       ['-v', 'error', '-y', '-ss', String(at), '-i', project.videoPath, ...layers.flatMap((l) => ['-i', l.file]), '-filter_complex_script', 'filtros.txt', '-map', '[v]', '-frames:v', '1', '-q:v', '2', out],
@@ -274,7 +278,27 @@ export interface BurnOptions {
 }
 
 /** Graba los subtítulos sobre el video. */
-export async function burn(project: Project, out: string, resolution: Resolution, options: BurnOptions = {}): Promise<void> {
+/** Recorta la franja vertical y la mueve; deja el video con las medidas de salida. */
+async function reframed(project: Project, work: string, at?: number): Promise<string[]> {
+  const { media } = project
+  const output = outputSize(media)
+  const cropWidth = Math.round(cropFraction(media) * media.width)
+  // Para una sola imagen basta con el sitio de ese momento.
+  const moves = at === undefined ? cropCommands(project, media.width, cropWidth, rateOf(media.frameRate ?? '30')) : null
+  if (moves) await writeFile(join(work, 'encuadre.txt'), moves.commands, 'utf8')
+  const x = moves ? moves.first : cropLeft(cameraAt(project, at!), media.width, cropWidth)
+  return [
+    `scale=${media.width}:${media.height}`,
+    'setsar=1',
+    ...(moves ? ['sendcmd=f=encuadre.txt'] : []),
+    `crop=${cropWidth}:${media.height}:${x}:0`,
+    `scale=${output.width}:${output.height}`
+  ]
+}
+
+export async function burn(source: Project, out: string, resolution: Resolution, options: BurnOptions = {}): Promise<void> {
+  // Las medidas de salida: verticales si hay reencuadre.
+  const project = view(source)
   const { media } = project
   const { cuts = [], start, signal, onProgress } = options
   // Se trabaja en una carpeta temporal para no tener que escapar rutas dentro del filtro.
@@ -284,13 +308,14 @@ export async function burn(project: Project, out: string, resolution: Resolution
   try {
     await prepare(work)
     await writeFile(join(work, 'subs.ass'), toAss(project), 'utf8')
+    const framing = source.reframe ? await reframed(source, work) : []
 
     const short = Math.min(media.width, media.height)
     const target = resolution === 'original' ? short : Math.min(short, Number(resolution))
     const scale = target / short
     const even = (n: number) => Math.max(2, Math.round((n * scale) / 2) * 2)
     // Los subtítulos se graban antes de recortar, así que conservan su sitio.
-    const video = [`scale=${even(media.width)}:${even(media.height)}`, 'setsar=1', 'ass=subs.ass:fontsdir=fonts']
+    const video = [...framing, `scale=${even(media.width)}:${even(media.height)}`, 'setsar=1', 'ass=subs.ass:fontsdir=fonts']
     const clip = start === undefined ? [] : ['-ss', String(start), '-t', String(media.duration)]
     const encodeAudio = ['-c:a', 'aac', '-b:a', '192k']
     const layers = await stickers(project, work, even(media.width), even(media.height))

@@ -66,6 +66,7 @@ const FEATURES: [string, [string, string][]][] = [
       ['Aplicar un guion', 'Pega lo que se dijo y los subtítulos toman ese texto.'],
       ['Sacar clips', 'Exporta tramos sueltos; con tu clave, Claude propone los mejores.'],
       ['Textos para publicar', 'Títulos, descripción, hashtags y capítulos con Claude.'],
+      ['Vertical automático', 'Convierte un video horizontal en vertical siguiendo a quien habla. Cada línea admite otro encuadre.'],
       ['Color por persona', 'Distingue las voces y da un color a cada una. Revisa el resultado.'],
       ['Logo del canal', 'Pon tu imagen en una esquina, en este video o en todos los próximos.'],
       ['Portada con título', 'Elige un momento del video, escribe el título y guarda la imagen.']

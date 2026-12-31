@@ -13,6 +13,7 @@ import {
   Scissors,
   Search,
   Settings,
+  Smartphone,
   Stamp,
   Undo2,
   Users,
@@ -22,6 +23,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { subtitleBox, toAss } from '../../../shared/ass'
 import { emojiFor, emojiPlace } from '../../../shared/emoji'
+import { cameraAt, canReframe, cropFraction, view } from '../../../shared/reframe'
 import { allIssues, shownText } from '../../../shared/checks'
 import { findCuts } from '../../../shared/cuts'
 import { countMatches, replaceAll } from '../../../shared/replace'
@@ -35,7 +37,7 @@ import { exportSummary } from './ExportDialog'
 import { Actions, ask, Dialog, MAC, MenuButton, MOD, plural } from '../ui'
 import { CueList } from './CueList'
 import { ExportDialog } from './ExportDialog'
-import { CoverDialog, LogoDialog, SpeakersDialog } from './Extras'
+import { CoverDialog, LogoDialog, SpeakersDialog, VerticalDialog } from './Extras'
 import { Preview } from './Preview'
 import { ReviewPanel } from './ReviewPanel'
 import { StylePanel } from './StylePanel'
@@ -56,7 +58,7 @@ interface Props {
   onSettingsSaved: (settings: PublicSettings) => void
 }
 
-type Tool = 'replace' | 'cuts' | 'script' | 'clips' | 'publish' | 'speakers' | 'logo' | 'cover'
+type Tool = 'replace' | 'cuts' | 'script' | 'clips' | 'publish' | 'vertical' | 'speakers' | 'logo' | 'cover'
 
 interface History {
   past: Project[]
@@ -204,13 +206,15 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
     return true
   }
 
-  const maxChars = maxCharsPerLine(project.media.width, project.media.height, project.style.fontSize)
+  /** Como saldrá: con medidas verticales si hay reencuadre. */
+  const shown = useMemo(() => view(project), [project])
+  const maxChars = maxCharsPerLine(shown.media.width, shown.media.height, project.style.fontSize)
   const issues = useMemo(
     () => new Map(project.cues.map((c, i) => [c.id, allIssues(c, project.cues[i + 1], maxChars, project.display)])),
     [project.cues, project.display, maxChars]
   )
   const doubtful = project.cues.filter((c) => issues.get(c.id)!.length)
-  const ass = useMemo(() => toAss(project), [project])
+  const ass = useMemo(() => toAss(shown), [shown])
   const active = project.cues.find((c) => time >= c.start && time < c.end)?.id ?? null
 
   // Durante la reproducción la lista sigue al video, salvo mientras se escribe.
@@ -234,9 +238,16 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   }
 
   const shownCue = project.cues.find((c) => c.id === active) ?? null
-  const box = shownCue ? subtitleBox(shownCue, project) : null
+  const box = shownCue ? subtitleBox(shownCue, shown) : null
   const code = shownCue ? emojiFor(shownCue, project) : null
-  const emoji = shownCue && code ? { code, ...emojiPlace(shownCue, project) } : null
+  const emoji = shownCue && code ? { code, ...emojiPlace(shownCue, shown) } : null
+  const crop = project.reframe ? { x: cameraAt(project, time), width: cropFraction(project.media) } : null
+  /** Dónde queda «izquierda» y «derecha» en este video. */
+  const sides = project.reframe && {
+    left: project.reframe.people[0] ?? 0.2,
+    center: 0.5,
+    right: project.reframe.people.length > 1 ? project.reframe.people.at(-1)! : 0.8
+  }
 
   const move = (pos: Point) => {
     if (!shownCue) return
@@ -255,6 +266,16 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   const backToGeneral = () => {
     const cue = project.cues.find((c) => c.id === dragged?.cueId)
     if (cue) replace({ ...cue, pos: undefined })
+    setDragged(null)
+  }
+
+  /** Al cambiar la forma del video se parten las líneas que ya no caben. */
+  const reframe = (next: Project['reframe']) => {
+    const changed = view({ ...project, reframe: next })
+    const max = maxCharsPerLine(changed.media.width, changed.media.height, project.style.fontSize)
+    const long = (cue: Cue) => wrapText(shownText(cue, project.display), max).length > 2
+    const cues = next ? splitLong(project.cues, long) : project.cues.map((c) => ({ ...c, focus: undefined }))
+    commit({ ...project, reframe: next, cues })
     setDragged(null)
   }
 
@@ -424,6 +445,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
               ['script', 'Aplicar un guion', <FileText />],
               ['clips', 'Sacar clips', <Clapperboard />],
               ['publish', 'Textos para publicar', <Megaphone />],
+              ['vertical', 'Vertical automático', <Smartphone />],
               ['speakers', 'Color por persona', <Users />],
               ['logo', 'Logo del canal', <Stamp />],
               ['cover', 'Portada con título', <Image />]
@@ -521,6 +543,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           onSelect={select}
           emojis={!!project.emojis}
           speakers={project.speakers}
+          sides={sides}
           onChange={(cue) => {
             const before = project.cues.find((c) => c.id === cue.id)!
             const typed = cue.text !== before.text || cue.translation !== before.translation
@@ -579,7 +602,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           }
         }}
         onError={() => setVideoError('La vista previa no puede reproducir este video.')}
-        media={project.media}
+        media={shown.media}
+        crop={crop}
         style={project.style}
         emoji={emoji}
         logo={project.logo && settings.logo ? { ...project.logo, url: settings.logo } : null}
@@ -609,6 +633,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         onProfile={useProfile}
         emojis={!!project.emojis}
         onEmojis={(emojis) => commit({ ...project, emojis })}
+        suggestVertical={project.destination === 'redes' && !project.reframe && canReframe(project.media)}
+        onVertical={() => setTool('vertical')}
       />
 
       <Timeline
@@ -624,6 +650,7 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         cuts={cuts}
       />
 
+      {tool === 'vertical' && <VerticalDialog project={project} run={run} onChange={reframe} onClose={() => setTool(null)} />}
       {tool === 'speakers' && <SpeakersDialog project={project} run={run} onChange={commit} onClose={() => setTool(null)} />}
       {tool === 'logo' && (
         <LogoDialog

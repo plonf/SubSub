@@ -5,8 +5,10 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { toAss } from '../shared/ass'
 import { findCuts, retimed, slice, stripFillers } from '../shared/cuts'
+import { view } from '../shared/reframe'
 import { parseSubtitles, toPlainText, toSrt, toTimedText, toVtt } from '../shared/srt'
 import type { Clip, CoverOptions, ExportRequest, Language, OpenedVideo, Progress, Project, Resolution, SubtitleStyle, TranscribeOptions } from '../shared/types'
+import { findFraming } from './faces'
 import { burn, cover, playable, probe } from './ffmpeg'
 import { publishTexts, suggestClips, type LlmContext } from './llm'
 import { addThumbnail, findSpeakers, importProject, processVideo, translate } from './pipeline'
@@ -225,7 +227,7 @@ async function exportProject({ kinds, versions, resolution, cut, project, repeat
         report({ stage, value: 0 })
         await burn(source, paths[i], resolution, { cuts, signal, onProgress: (value) => report({ stage, value }) })
       } else {
-        const write = { srt: toSrt, vtt: toVtt, ass: toAss, txt: toTimedText, plain: toPlainText }[kind]
+        const write = { srt: toSrt, vtt: toVtt, ass: (p: Project) => toAss(view(p)), txt: toTimedText, plain: toPlainText }[kind]
         await writeFile(paths[i], write(cuts.length ? retimed(source, cuts) : source), 'utf8')
       }
     }
@@ -385,6 +387,13 @@ function registerIpc(): void {
     await rm(logoFile(), { force: true })
     return publicSettings()
   })
+  ipcMain.handle('faces:find', (_e, project: Project) =>
+    exclusive((signal) => {
+      const stage = 'Buscando a quien habla'
+      report({ stage, value: 0 })
+      return findFraming(project, signal, (value) => report({ stage, value }))
+    })
+  )
   ipcMain.handle('speakers:find', (_e, project: Project, people: number | null) =>
     exclusive((signal) => findSpeakers(project, people, signal, report))
   )

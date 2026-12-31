@@ -1,0 +1,2 @@
+Detector de caras "Ultra-Light-Fast-Generic-Face-Detector-1MB" (version-RFB-320), licencia MIT.
+https://github.com/Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB

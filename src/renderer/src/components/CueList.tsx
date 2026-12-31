@@ -31,6 +31,8 @@ interface Props {
   onLearn: (correction: Correction) => void
   emojis: boolean
   speakers?: Speaker[]
+  /** Centros del encuadre vertical, si el video se está recortando. */
+  sides?: { left: number; center: number; right: number }
 }
 
 interface TimeProps {
@@ -226,6 +228,21 @@ export function CueList(props: Props) {
                       </option>
                     ))}
                   </select>
+                  {props.sides && (
+                    <select
+                      aria-label="Encuadre"
+                      title="Qué parte del video se ve mientras dura esta línea"
+                      value={cue.focus === undefined ? '' : (Object.entries(props.sides).find(([, x]) => x === cue.focus)?.[0] ?? 'center')}
+                      onChange={(e) =>
+                        props.onChange({ ...cue, focus: e.target.value ? props.sides![e.target.value as 'left' | 'center' | 'right'] : undefined })
+                      }
+                    >
+                      <option value="">Encuadre automático</option>
+                      <option value="left">Encuadre: izquierda</option>
+                      <option value="center">Encuadre: centro</option>
+                      <option value="right">Encuadre: derecha</option>
+                    </select>
+                  )}
                   {props.speakers && (
                     <select
                       aria-label="Persona"
