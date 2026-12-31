@@ -164,6 +164,14 @@ describe('importar y guion', () => {
     expect(parseSubtitles('WEBVTT\n\n00:01.500 --> 00:03.000\n<i>a &amp; b</i>\n')[0]).toMatchObject({ start: 1.5, end: 3, text: 'a & b' })
   })
 
+  it('pone en mayúsculas los archivos cuando el estilo lo pide, sin cambiar las líneas', () => {
+    const plain = project([hello])
+    const upper = { ...plain, style: { ...plain.style, uppercase: true } }
+    expect(toSrt(upper)).toContain('HOLA MUNDO CRUEL')
+    expect(toAss(upper)).toContain('HOLA MUNDO CRUEL')
+    expect(upper.cues[0].text).toBe('Hola mundo cruel')
+  })
+
   it('pone el texto del guion en los tiempos del audio', () => {
     const heard = [cue('a', [word('ola', 0), word('mundo', 1)]), cue('b', [word('como', 2), word('estas', 3)])]
     const { cues, match } = alignScript(heard, '¡Hola, mundo! ¿Cómo estás?')

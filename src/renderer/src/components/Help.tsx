@@ -52,6 +52,7 @@ const FEATURES: [string, [string, string][]][] = [
     'Estilo',
     [
       ['Animación', 'Resalta, pinta o hace aparecer cada palabra cuando se dice.'],
+      ['Mayúsculas', 'En Estilos: pone todos los subtítulos en mayúsculas sin cambiar lo que escribiste.'],
       ['Palabras clave', 'Se muestran siempre en el color de resaltado.'],
       ['Palabras por subtítulo', 'Reparte todo el texto en líneas de 1, 3, 5 palabras o frases.'],
       ['Guardar mi estilo', 'Pon un nombre y úsalo en otros videos.'],

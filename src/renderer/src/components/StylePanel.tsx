@@ -148,6 +148,7 @@ export const StylePanel = memo(function StylePanel(props: Props) {
                 </div>
               ))}
             </div>
+            {check('Todo en mayúsculas', 'uppercase')}
             <div className="save-style">
               <input placeholder="Nombre de mi estilo" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
               <button onClick={save} disabled={!name.trim()}>
@@ -181,7 +182,6 @@ export const StylePanel = memo(function StylePanel(props: Props) {
             {slider('Tamaño', 'fontSize', 24, 140)}
             {color('Color del texto', 'color')}
             {check('Negrita', 'bold')}
-            {check('Mayúsculas', 'uppercase')}
 
             {check('Fondo detrás del texto', 'box')}
             {style.box ? (

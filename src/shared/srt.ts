@@ -7,10 +7,13 @@ function stamp(seconds: number, separator: ',' | '.'): string {
   return `${pad(Math.floor(ms / 3600000))}:${pad(Math.floor(ms / 60000) % 60)}:${pad(Math.floor(ms / 1000) % 60)}${separator}${pad(ms % 1000, 3)}`
 }
 
+/** Los archivos de subtítulos llevan las mayúsculas igual que el video. */
+const cased = (text: string, project: Project) => (project.style.uppercase ? text.toLocaleUpperCase('es') : text)
+
 function body(cue: Cue, project: Project): string {
   const { media, style, display } = project
   const max = maxCharsPerLine(media.width, media.height, style.fontSize)
-  const wrap = (t: string) => wrapText(t, max).filter((l) => l.trim()).join('\n')
+  const wrap = (t: string) => wrapText(cased(t, project), max).filter((l) => l.trim()).join('\n')
   if (display === 'bilingual' && cue.translation) return `${wrap(cue.text)}\n${wrap(cue.translation)}`
   return wrap(display === 'translation' ? cue.translation || cue.text : cue.text)
 }
@@ -43,7 +46,7 @@ const oneLine = (cue: Cue, project: Project) => {
 /** Una línea por subtítulo, con el momento en que empieza y termina. */
 export function toTimedText(project: Project): string {
   return usable(project)
-    .map((c) => `[${clock(c.start)} - ${clock(c.end)}] ${oneLine(c, project)}\n`)
+    .map((c) => `[${clock(c.start)} - ${clock(c.end)}] ${cased(oneLine(c, project), project)}\n`)
     .join('')
 }
 
