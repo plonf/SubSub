@@ -281,6 +281,21 @@ kbd { font: inherit; font-size: 11px; border: 1px solid currentColor; border-rad
 .grab:active { cursor: grabbing; }
 .moved { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; white-space: nowrap; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-big); box-shadow: var(--shadow); padding: 6px 8px 6px 12px; font-size: 12px; }
 
+/* Logo, emojis, personas y portada */
+.sticker { position: absolute; pointer-events: none; }
+.logo-box { align-self: center; padding: 12px; border-radius: var(--radius-big); background: repeating-conic-gradient(#80808040 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.logo-box img { display: block; max-width: 200px; max-height: 100px; }
+.speaker { display: flex; align-items: center; gap: 8px; }
+.speaker input:not([type='color']) { flex: 1; min-width: 0; }
+.cues .who { display: inline-flex; align-items: center; gap: 4px; }
+.cues .who i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--muted); }
+.cues .tools select { min-height: 0; font-size: 12px; }
+dialog.dialog.cover { width: min(640px, 92vw); }
+.cover-view { display: flex; justify-content: center; align-items: center; min-height: 200px; background: #000; border-radius: var(--radius-big); overflow: hidden; }
+.cover-view img { max-width: 100%; max-height: 38vh; }
+.row-fields { display: flex; gap: 12px; }
+.row-fields > * { flex: 1; min-width: 0; }
+
 /* Ayuda */
 dialog.dialog.help { width: min(520px, calc(100vw - 32px)); }
 .help .actions { position: sticky; bottom: -20px; margin: 0 0 -20px; padding: 10px 0 20px; background: var(--panel); }

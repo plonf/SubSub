@@ -3,14 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildCues, maxCharsPerLine } from '../shared/segment'
 import { applyCorrections } from '../shared/replace'
+import type { Turn } from '../shared/speakers'
 import type { Cue, Language, OpenedVideo, ProcessResult, Progress, Project, SubtitleStyle, TranscribeOptions, Word } from '../shared/types'
 import * as ffmpeg from './ffmpeg'
 import { Incomplete, reviewCues, translateCues, type LlmContext } from './llm'
-import { ensureModels } from './models'
+import { ensureModels, ensureSpeakerModels } from './models'
 import { secrets } from './settings'
 import { idFor, savePeaks, saveProject, thumbnailFile } from './store'
 import { glossaryTerms, transcribeElevenLabs } from './transcribe/elevenlabs'
-import { transcribeLocal } from './transcribe/local'
+import { separateSpeakers, transcribeLocal } from './transcribe/local'
 
 export type Report = (progress: Progress) => void
 
@@ -192,4 +193,22 @@ export async function importProject(
   await addThumbnail(project)
   const outside = cues.length - project.cues.length
   return { project, warnings: outside ? [`${outside} líneas quedaban después del final del video y se omitieron.`] : [] }
+}
+
+/** Averigua quién habla en cada momento, escuchando el audio. */
+export async function findSpeakers(project: Project, people: number | null, signal: AbortSignal, report: Report): Promise<Turn[]> {
+  if (!project.media.audioCodec) throw new Error('El video no tiene pista de audio.')
+  await ensureSpeakerModels(signal, (stage, value) => report({ stage, value }))
+  const work = await mkdtemp(join(tmpdir(), 'subsub-'))
+  try {
+    report({ stage: 'Extrayendo el audio', value: null })
+    const raw = join(work, 'audio.f32')
+    await ffmpeg.extractAudio(project.videoPath, raw, signal)
+    report({ stage: 'Distinguiendo las voces', value: null })
+    const turns = await separateSpeakers(raw, people, signal)
+    if (!turns.length) throw new Error('No se distinguió ninguna voz.')
+    return turns
+  } finally {
+    await rm(work, { recursive: true, force: true })
+  }
 }

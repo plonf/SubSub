@@ -49,7 +49,8 @@ export function redistribute(cues: Cue[], maxWords: number | null, tooLong: (cue
   const joined: Cue[] = []
   for (const cue of cues) {
     const last = joined[joined.length - 1]
-    if (last && cue.start - last.end < 0.3 && !SENTENCE.test(last.text) && cue.end - last.start <= 6.5) {
+    const same = last && last.speaker === cue.speaker
+    if (same && cue.start - last.end < 0.3 && !SENTENCE.test(last.text) && cue.end - last.start <= 6.5) {
       const both = mergeCues(last, cue)
       if (!tooLong(both)) {
         joined[joined.length - 1] = both
@@ -91,7 +92,7 @@ export function splitCue(cue: Cue, at: number | null): [Cue, Cue] | null {
   const translated = cue.translation ? splitText(cue.translation, ratio) : [undefined, undefined]
   return [
     { ...cue, text: a, translation: translated[0], end: middle, words: words[0] },
-    { ...cue, id: newId(), text: b, translation: translated[1], start: middle, words: words[1], doubts: [] }
+    { ...cue, id: newId(), text: b, translation: translated[1], start: middle, words: words[1], doubts: [], emoji: undefined }
   ]
 }
 
@@ -103,6 +104,8 @@ export function mergeCues(a: Cue, b: Cue): Cue {
     translation: a.translation || b.translation ? [a.translation, b.translation].filter(Boolean).join(' ') : undefined,
     words: [...a.words, ...b.words],
     doubts: [...a.doubts, ...b.doubts],
-    confirmed: a.confirmed && b.confirmed
+    confirmed: a.confirmed && b.confirmed,
+    speaker: a.speaker ?? b.speaker,
+    emoji: a.emoji ?? b.emoji
   }
 }

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { availableParallelism } from 'node:os'
 import { fixSpanish } from '../../shared/language'
+import type { Turn } from '../../shared/speakers'
 import { tokensToWords } from '../../shared/words'
 import type { Word } from '../../shared/types'
 import type { ModelPaths } from '../models'
@@ -14,16 +15,25 @@ const MAX_CHUNK = 20
 const JOIN_GAP = 0.6
 const PAD = 0.15
 
-export interface WorkerRequest {
+export interface TranscribeRequest {
   audio: string
   model: ModelPaths
   /** Términos que la persona pidió escribir así. */
   keep: string[]
 }
 
+export interface SpeakersRequest {
+  audio: string
+  speakers: { segmentation: string; embedding: string }
+  /** Cuántas personas hablan; null para que lo averigüe. */
+  people: number | null
+}
+
+export type WorkerRequest = TranscribeRequest | SpeakersRequest
+
 export type WorkerReply =
   | { type: 'progress'; value: number }
-  | { type: 'done'; words: Word[] }
+  | { type: 'done'; result: unknown }
   | { type: 'error'; message: string }
 
 const send = (reply: WorkerReply) => process.parentPort.postMessage(reply)
@@ -87,10 +97,28 @@ function recognize(recognizer: any, samples: Float32Array, offset: number): Word
   return tokensToWords(tokens, offset)
 }
 
-function transcribe({ audio, model, keep }: WorkerRequest): Word[] {
-  const sherpa = require('sherpa-onnx-node')
+const threads = () => Math.max(1, Math.min(8, availableParallelism() - 1))
+
+function readSamples(audio: string): Float32Array {
   const data = readFileSync(audio)
-  const samples = new Float32Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength - (data.byteLength % 4)))
+  return new Float32Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength - (data.byteLength % 4)))
+}
+
+function separate({ audio, speakers, people }: SpeakersRequest): Turn[] {
+  const sherpa = require('sherpa-onnx-node')
+  const diarization = new sherpa.OfflineSpeakerDiarization({
+    segmentation: { pyannote: { model: speakers.segmentation }, numThreads: threads() },
+    embedding: { model: speakers.embedding, numThreads: threads() },
+    clustering: { numClusters: people ?? -1, threshold: 0.6 },
+    minDurationOn: 0.2,
+    minDurationOff: 0.4
+  })
+  return diarization.process(readSamples(audio))
+}
+
+function transcribe({ audio, model, keep }: TranscribeRequest): Word[] {
+  const sherpa = require('sherpa-onnx-node')
+  const samples = readSamples(audio)
 
   const main = (model.general ?? model.english)!
   const recognizer = createRecognizer(sherpa, {
@@ -120,7 +148,8 @@ function transcribe({ audio, model, keep }: WorkerRequest): Word[] {
 
 process.parentPort.once('message', (event) => {
   try {
-    send({ type: 'done', words: transcribe(event.data as WorkerRequest) })
+    const request = event.data as WorkerRequest
+    send({ type: 'done', result: 'speakers' in request ? separate(request) : transcribe(request) })
   } catch (error) {
     send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
   }

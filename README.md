@@ -23,17 +23,24 @@ Solo se instala una vez: cuando hay una versión nueva, la app lo avisa y se act
 La primera vez se abre una guía corta; puedes volver a verla con **Ayuda**.
 
 1. Arrastra un video (o varios, para procesarlos en cola).
-2. Indica el idioma que se habla (**Español**, **Inglés** o mezclado), elige el estilo y pulsa **Subtitular**.
-3. Revisa las líneas marcadas con **Revisar**. Corrige el texto, usa la sugerencia o pulsa **Está bien**.
-4. Elige estilo y animación en el panel derecho; puedes guardar el tuyo y repartir las palabras por línea.
+2. Indica el idioma que se habla (**Español**, **Inglés** o mezclado), di para dónde es el video
+   (**Redes**, **YouTube**, **Curso** o **Personalizado**) y pulsa **Subtitular**.
+3. Pulsa **Revisar** para recorrer solo lo dudoso: cada línea se oye sola, **Intro** la da por buena y
+   **Espacio** la repite.
+4. Elige estilo y animación en el panel derecho. Arrastra el subtítulo sobre el video para moverlo,
+   todas las líneas o solo una.
 5. En la línea de tiempo arrastra cada subtítulo o sus bordes.
-6. Pulsa **Exportar**: video MP4, SRT, VTT, ASS o texto, varios a la vez y en cada idioma.
+6. Pulsa **Exportar**: video MP4, SRT, VTT, ASS o texto, varios a la vez y en cada idioma. El botón
+   del rayo (Ctrl+E o ⌘E) repite la última exportación en la misma carpeta.
 
 En **Herramientas**: buscar y reemplazar, recortar silencios y muletillas, aplicar un guion, sacar
-clips y escribir los textos para publicar. También puedes importar un SRT o VTT ya hecho.
+clips, escribir los textos para publicar, dar un color a cada persona, poner el logo de tu canal y
+crear la portada con título. También puedes importar un SRT o VTT ya hecho, y activar los **emojis**
+según las palabras.
 
 La primera transcripción en cada idioma descarga su modelo de voz: unos 920 MB para español,
-480 MB para inglés y 490 MB para mezclado (español y mezclado comparten parte).
+480 MB para inglés y 490 MB para mezclado (español y mezclado comparten parte). Separar voces
+descarga otros 37 MB la primera vez.
 Los proyectos se guardan solos y aparecen en **Recientes**, donde también puedes eliminarlos. Si
 mueves o renombras un video, al abrir su proyecto podrás buscarlo.
 
@@ -56,10 +63,10 @@ La suscripción de claude.ai no incluye el uso de la API: se paga aparte.
 - Los videos HDR (algunos iPhone) pueden exportarse con colores apagados.
 - En Mac, solo chips M1 o posteriores.
 - Las zonas seguras de Reels, TikTok y Shorts son medidas aproximadas.
+- Distinguir quién habla es una estimación: conviene revisar los colores.
 
 ## Lo que viene
 
-- Emojis y color por hablante.
 - Conversión de horizontal a vertical siguiendo a quien habla.
 
 ## Para desarrollo
@@ -84,4 +91,6 @@ Cada cambio en `main` compila los instaladores, los prueba y los publica
 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static), con su código fuente), libass vía [JASSUB](https://github.com/ThaUnknown/jassub),
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0),
 NVIDIA Parakeet TDT 0.6B v2 y v3 y FastConformer en español (CC-BY-4.0), Silero VAD (MIT) y las fuentes Poppins, Montserrat,
-Lato, Anton y Bebas Neue (SIL OFL, licencias en `resources/fonts`).
+Lato, Anton y Bebas Neue (SIL OFL, licencias en `resources/fonts`). Para separar voces,
+pyannote segmentation 3.0 (MIT) y CAM++ de 3D-Speaker (Apache-2.0). Los emojis son imágenes de
+[Noto Emoji](https://github.com/googlefonts/noto-emoji) (Apache-2.0).

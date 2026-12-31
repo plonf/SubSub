@@ -4,12 +4,13 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject
 } from 'react'
 import { FONTS } from '../../../shared/styles'
-import type { MediaInfo, Point, SubtitleStyle } from '../../../shared/types'
+import type { LogoPlace, MediaInfo, Point, SubtitleStyle } from '../../../shared/types'
 import { formatTime } from '../time'
 import { ZONES, type Zone } from '../zones'
 
@@ -27,6 +28,9 @@ interface Props {
   media: MediaInfo
   style: SubtitleStyle
   onMargin: (margin: number) => void
+  /** El emoji de la línea en pantalla: centro y tamaño en fracciones del video. */
+  emoji: { code: string; x: number; y: number; width: number; height: number } | null
+  logo: (LogoPlace & { url: string }) | null
   zone: Zone | ''
   onZone: (zone: Zone | '') => void
   /** La línea en pantalla: centro y tamaño en fracciones del video. */
@@ -54,10 +58,25 @@ async function repaint(instance: JASSUB, video: HTMLVideoElement) {
   )
 }
 
+/** El mismo sitio que ocupará al exportar: margen del 4 % del lado menor. */
+function logoStyle(logo: LogoPlace, frame: { left: number; top: number; width: number; height: number }): CSSProperties {
+  const margin = Math.min(frame.width, frame.height) * 0.04
+  const width = (frame.width * logo.size) / 100
+  const bottom = logo.corner.startsWith('b')
+  return {
+    width,
+    opacity: logo.opacity,
+    left: logo.corner.endsWith('l') ? frame.left + margin : frame.left + frame.width - width - margin,
+    // Desde arriba del recuadro o, abajo, subiendo su propia altura.
+    top: bottom ? frame.top + frame.height - margin : frame.top + margin,
+    transform: bottom ? 'translateY(-100%)' : undefined
+  }
+}
+
 /** Video con los subtítulos dibujados por libass, el mismo motor que usa la exportación. */
 export function Preview(props: Props) {
   const { videoRef, videoUrl, ass, time, duration, playing, onToggle, onSeek, onPlaying, onError, media, style } = props
-  const { zone, onZone, box, onMove } = props
+  const { zone, onZone, box, onMove, emoji, logo } = props
   const stage = useRef<HTMLDivElement>(null)
   /** Dónde queda el video dentro del recuadro negro. */
   const [frame, setFrame] = useState({ left: 0, top: 0, width: 0, height: 0 })
@@ -182,6 +201,19 @@ export function Preview(props: Props) {
             <i style={{ top: `${area.top}%`, bottom: `${area.bottom}%`, right: 0, width: `${area.right}%` }} />
           </div>
         )}
+        {emoji && frame.width > 0 && (
+          <img
+            className="sticker"
+            alt=""
+            src={`app://subsub/emoji/${emoji.code}.png`}
+            style={{
+              left: frame.left + (emoji.x - emoji.width / 2) * frame.width,
+              top: frame.top + (emoji.y - emoji.height / 2) * frame.height,
+              width: emoji.width * frame.width
+            }}
+          />
+        )}
+        {logo && frame.width > 0 && <img className="sticker" alt="" src={logo.url} style={logoStyle(logo, frame)} />}
         {box && frame.width > 0 && (
           <div
             className="grab"

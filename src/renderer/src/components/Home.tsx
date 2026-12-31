@@ -13,7 +13,7 @@ import type {
 } from '../../../shared/types'
 import type { Run } from '../App'
 import logo from '../assets/logo.png'
-import { allStyles, corrections } from '../prefs'
+import { allStyles, corrections, defaultLogo } from '../prefs'
 import { applyProfile, PROFILES, profileOf, profileStyle } from '../profiles'
 import { formatDate, formatTime } from '../time'
 import { ask, plural } from '../ui'
@@ -109,9 +109,14 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
 
   /** Con un destino elegido, las líneas se reparten como él pide. */
   const adapt = async (result: ProcessResult) => {
-    if (!profile) return
-    localStorage.setItem('zone', profile.zone)
-    await window.api.saveProject(applyProfile(result.project, profile))
+    const logo = settings.logo ? defaultLogo() : null
+    if (!profile && !logo) return
+    let project = result.project
+    if (profile) {
+      localStorage.setItem('zone', profile.zone)
+      project = applyProfile(project, profile)
+    }
+    await window.api.saveProject(logo ? { ...project, logo } : project)
   }
 
   const replaceExisting = async () =>

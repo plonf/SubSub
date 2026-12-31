@@ -1,10 +1,11 @@
 import { utilityProcess } from 'electron'
 import { createRequire } from 'node:module'
 import { dirname, delimiter } from 'node:path'
+import type { Turn } from '../../shared/speakers'
 import type { SpokenLanguage, Word } from '../../shared/types'
-import { modelPaths } from '../models'
+import { modelPaths, speakerModels } from '../models'
 import workerPath from './worker?modulePath'
-import type { WorkerReply } from './worker'
+import type { WorkerReply, WorkerRequest } from './worker'
 
 const require = createRequire(import.meta.url)
 
@@ -17,13 +18,8 @@ function libraryEnv(): Record<string, string> {
   return { [name]: [dir, process.env[name]].filter(Boolean).join(delimiter) }
 }
 
-export function transcribeLocal(
-  audio: string,
-  language: SpokenLanguage,
-  keep: string[],
-  signal: AbortSignal,
-  onProgress: (value: number) => void
-): Promise<Word[]> {
+/** El reconocedor corre en un proceso aparte que se descarta al terminar. */
+function runWorker<T>(request: WorkerRequest, signal: AbortSignal, onProgress: (value: number) => void): Promise<T> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
     const worker = utilityProcess.fork(workerPath, [], { env: { ...process.env, ...libraryEnv() } as Record<string, string>, stdio: 'inherit' })
@@ -39,10 +35,21 @@ export function transcribeLocal(
     signal.addEventListener('abort', abort)
     worker.on('message', (reply: WorkerReply) => {
       if (reply.type === 'progress') onProgress(reply.value)
-      else if (reply.type === 'done') finish(() => resolve(reply.words))
+      else if (reply.type === 'done') finish(() => resolve(reply.result as T))
       else finish(() => reject(new Error(reply.message)))
     })
     worker.on('exit', (code) => finish(() => reject(new Error(`El reconocedor se cerró de forma inesperada (${code}).`))))
-    worker.postMessage({ audio, model: modelPaths(language), keep })
+    worker.postMessage(request)
   })
 }
+
+export const transcribeLocal = (
+  audio: string,
+  language: SpokenLanguage,
+  keep: string[],
+  signal: AbortSignal,
+  onProgress: (value: number) => void
+) => runWorker<Word[]>({ audio, model: modelPaths(language), keep }, signal, onProgress)
+
+export const separateSpeakers = (audio: string, people: number | null, signal: AbortSignal) =>
+  runWorker<Turn[]>({ audio, speakers: speakerModels(), people }, signal, () => {})

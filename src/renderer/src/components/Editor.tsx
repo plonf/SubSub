@@ -4,6 +4,7 @@ import {
   Clapperboard,
   Download,
   FileText,
+  Image,
   Languages,
   ListChecks,
   Megaphone,
@@ -12,12 +13,15 @@ import {
   Scissors,
   Search,
   Settings,
+  Stamp,
   Undo2,
+  Users,
   Wrench,
   Zap
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { subtitleBox, toAss } from '../../../shared/ass'
+import { emojiFor, emojiPlace } from '../../../shared/emoji'
 import { allIssues, shownText } from '../../../shared/checks'
 import { findCuts } from '../../../shared/cuts'
 import { countMatches, replaceAll } from '../../../shared/replace'
@@ -31,6 +35,7 @@ import { exportSummary } from './ExportDialog'
 import { Actions, ask, Dialog, MAC, MenuButton, MOD, plural } from '../ui'
 import { CueList } from './CueList'
 import { ExportDialog } from './ExportDialog'
+import { CoverDialog, LogoDialog, SpeakersDialog } from './Extras'
 import { Preview } from './Preview'
 import { ReviewPanel } from './ReviewPanel'
 import { StylePanel } from './StylePanel'
@@ -48,9 +53,10 @@ interface Props {
   notify: (messages: string[], kind?: 'success' | 'info', path?: string) => void
   /** Se soltó otro video sobre el editor. */
   onOpenFiles: (files: File[]) => void
+  onSettingsSaved: (settings: PublicSettings) => void
 }
 
-type Tool = 'replace' | 'cuts' | 'script' | 'clips' | 'publish'
+type Tool = 'replace' | 'cuts' | 'script' | 'clips' | 'publish' | 'speakers' | 'logo' | 'cover'
 
 interface History {
   past: Project[]
@@ -60,7 +66,7 @@ interface History {
   group: string
 }
 
-export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, notify, onOpenFiles }: Props) {
+export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, notify, onOpenFiles, onSettingsSaved }: Props) {
   const [history, setHistory] = useState<History>({ past: [], present: loaded.project, future: [], group: '' })
   const project = history.present
   const { duration } = project.media
@@ -229,6 +235,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
 
   const shownCue = project.cues.find((c) => c.id === active) ?? null
   const box = shownCue ? subtitleBox(shownCue, project) : null
+  const code = shownCue ? emojiFor(shownCue, project) : null
+  const emoji = shownCue && code ? { code, ...emojiPlace(shownCue, project) } : null
 
   const move = (pos: Point) => {
     if (!shownCue) return
@@ -415,7 +423,10 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
               ['cuts', 'Recortar silencios y muletillas', <Scissors />],
               ['script', 'Aplicar un guion', <FileText />],
               ['clips', 'Sacar clips', <Clapperboard />],
-              ['publish', 'Textos para publicar', <Megaphone />]
+              ['publish', 'Textos para publicar', <Megaphone />],
+              ['speakers', 'Color por persona', <Users />],
+              ['logo', 'Logo del canal', <Stamp />],
+              ['cover', 'Portada con título', <Image />]
             ] as const
           ).map(([name, label, icon, hint]) => ({
             label,
@@ -508,6 +519,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           selected={selected}
           active={active}
           onSelect={select}
+          emojis={!!project.emojis}
+          speakers={project.speakers}
           onChange={(cue) => {
             const before = project.cues.find((c) => c.id === cue.id)!
             const typed = cue.text !== before.text || cue.translation !== before.translation
@@ -568,6 +581,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         onError={() => setVideoError('La vista previa no puede reproducir este video.')}
         media={project.media}
         style={project.style}
+        emoji={emoji}
+        logo={project.logo && settings.logo ? { ...project.logo, url: settings.logo } : null}
         zone={zone}
         onZone={chooseZone}
         box={box}
@@ -592,6 +607,8 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         onRedistribute={(max) => setCues(redistribute(project.cues, max, tooLong))}
         destination={project.destination}
         onProfile={useProfile}
+        emojis={!!project.emojis}
+        onEmojis={(emojis) => commit({ ...project, emojis })}
       />
 
       <Timeline
@@ -607,6 +624,18 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         cuts={cuts}
       />
 
+      {tool === 'speakers' && <SpeakersDialog project={project} run={run} onChange={commit} onClose={() => setTool(null)} />}
+      {tool === 'logo' && (
+        <LogoDialog
+          project={project}
+          settings={settings}
+          run={run}
+          onSettings={onSettingsSaved}
+          onChange={(logo, group) => commit({ ...latest.current, logo }, group)}
+          onClose={() => setTool(null)}
+        />
+      )}
+      {tool === 'cover' && <CoverDialog project={project} time={time} run={run} notify={notify} onClose={() => setTool(null)} />}
       {(saveError || videoError) && <div className="save-error">{saveError || videoError}</div>}
       {exporting && (
         <ExportDialog

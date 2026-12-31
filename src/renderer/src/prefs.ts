@@ -1,6 +1,6 @@
 // Lo que la app recuerda de la persona entre videos.
 import { PRESETS } from '../../shared/styles'
-import type { Correction, Destination, Display, ExportKind, Resolution, SubtitleStyle } from '../../shared/types'
+import type { Correction, Destination, Display, ExportKind, LogoPlace, Resolution, SubtitleStyle } from '../../shared/types'
 
 export interface NamedStyle {
   name: string
@@ -40,3 +40,7 @@ export interface ExportChoice {
 // Cada destino recuerda su propia forma de exportar.
 export const lastExport = (destination?: Destination) => read<ExportChoice | undefined>(`export:${destination ?? ''}`, undefined)
 export const rememberExport = (destination: Destination | undefined, choice: ExportChoice) => write(`export:${destination ?? ''}`, choice)
+
+/** El logo que se pone solo en los videos nuevos. */
+export const defaultLogo = () => read<LogoPlace | null>('logo', null)
+export const rememberLogo = (logo: LogoPlace | undefined) => write('logo', logo ?? null)

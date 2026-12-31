@@ -32,6 +32,11 @@ const api: Api = {
   installUpdate: () => call('update:install'),
   cancel: () => call('job:cancel'),
   showInFolder: (path) => call('shell:show', path),
+  chooseLogo: () => call('logo:choose'),
+  removeLogo: () => call('logo:remove'),
+  findSpeakers: (project, people) => call('speakers:find', project, people),
+  previewCover: (project, cover) => call('cover:preview', project, cover),
+  saveCover: (project, cover) => call('cover:save', project, cover),
   onProgress: (listener) => {
     const handler = (_e: unknown, progress: Progress) => listener(progress)
     ipcRenderer.on('progress', handler)

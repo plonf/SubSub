@@ -103,7 +103,10 @@ function transitionTags(
 }
 
 function dialogues(cue: Cue, project: Project, maxChars: number, keywords: Set<string>): string[] {
-  const { style, display, media } = project
+  const { display, media } = project
+  // Con colores por persona, el de la línea es el suyo.
+  const voice = cue.speaker === undefined ? undefined : project.speakers?.[cue.speaker]?.color
+  const style = voice ? { ...project.style, color: voice } : project.style
   const k = Math.min(media.width, media.height) / 1080
   const marginV = Math.round((style.margin / 100) * media.height)
   const bilingual = display === 'bilingual' && !!cue.translation
@@ -127,7 +130,8 @@ function dialogues(cue: Cue, project: Project, maxChars: number, keywords: Set<s
   return events.map((event, i) => {
     const now = style.animation === 'none' ? -1 : event.word
     const tags = transitionTags(style, cue.pos ?? style.pos, media.width, media.height, marginV, i === 0, i === events.length - 1)
-    const body = lines(main, maxChars, style, decorator(style, keywords, now)) + second
+    const own = voice ? `{\\1c&H${color(voice)}&}` : ''
+    const body = own + lines(main, maxChars, style, decorator(style, keywords, now)) + second
     return `Dialogue: 0,${assTime(event.start)},${assTime(event.end)},Default,,0,0,0,,${tags}${body}`
   })
 }

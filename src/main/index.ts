@@ -1,14 +1,16 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell, Menu, nativeTheme } from 'electron'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerSaveBlocker, shell } from 'electron'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { toAss } from '../shared/ass'
 import { findCuts, retimed, slice, stripFillers } from '../shared/cuts'
 import { parseSubtitles, toPlainText, toSrt, toTimedText, toVtt } from '../shared/srt'
-import type { Clip, ExportRequest, Language, OpenedVideo, Progress, Project, Resolution, SubtitleStyle, TranscribeOptions } from '../shared/types'
-import { burn, playable, probe } from './ffmpeg'
+import type { Clip, CoverOptions, ExportRequest, Language, OpenedVideo, Progress, Project, Resolution, SubtitleStyle, TranscribeOptions } from '../shared/types'
+import { burn, cover, playable, probe } from './ffmpeg'
 import { publishTexts, suggestClips, type LlmContext } from './llm'
-import { addThumbnail, importProject, processVideo, translate } from './pipeline'
+import { addThumbnail, findSpeakers, importProject, processVideo, translate } from './pipeline'
+import { logoFile } from './paths'
 import { handleProtocol, ORIGIN, registerMedia, registerScheme } from './protocol'
 import { selfTest } from './selftest'
 import { publicSettings, saveSettings, secrets, exportFolder, rememberFolder } from './settings'
@@ -130,6 +132,44 @@ async function chooseFolder(near: string): Promise<string | null> {
 
 async function cutsFor(project: Project, cut: boolean) {
   return cut ? findCuts(project, (await store.loadProject(project.id)).peaks) : []
+}
+
+/** Guarda una copia del logo del canal para usarla en cualquier video. */
+async function chooseLogo() {
+  const chosen = await dialog.showOpenDialog(window!, {
+    title: 'Elige la imagen del logo',
+    properties: ['openFile'],
+    filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg'] }]
+  })
+  if (chosen.canceled) return null
+  let image = nativeImage.createFromPath(chosen.filePaths[0])
+  if (image.isEmpty()) throw new Error('No se pudo leer esa imagen. Usa un PNG o un JPG.')
+  if (image.getSize().width > 800) image = image.resize({ width: 800, quality: 'best' })
+  await writeFile(logoFile(), image.toPNG())
+  return publicSettings()
+}
+
+async function previewCover(project: Project, options: CoverOptions): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), 'subsub-'))
+  try {
+    const out = join(folder, 'portada.jpg')
+    await cover(project, options, out, 720)
+    return `data:image/jpeg;base64,${(await readFile(out)).toString('base64')}`
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
+async function saveCover(project: Project, options: CoverOptions): Promise<string | null> {
+  const stem = basename(project.videoPath, extname(project.videoPath))
+  const chosen = await dialog.showSaveDialog(window!, {
+    defaultPath: join(dirname(project.videoPath), `${stem} (portada).jpg`),
+    filters: [{ name: 'JPG', extensions: ['jpg'] }]
+  })
+  if (chosen.canceled || !chosen.filePath) return null
+  if (await sameFile(chosen.filePath, project.videoPath)) throw new Error('Elige otro nombre para no sobrescribir el video original.')
+  await cover(project, options, chosen.filePath)
+  return chosen.filePath
 }
 
 /** Devuelve el archivo creado o, si son varios, el primero. */
@@ -340,6 +380,16 @@ function registerIpc(): void {
   ipcMain.handle('project:clips', (_e, project: Project) =>
     askClaude('Buscando los mejores momentos', project, (context) => suggestClips(project.cues, context))
   )
+  ipcMain.handle('logo:choose', () => chooseLogo())
+  ipcMain.handle('logo:remove', async () => {
+    await rm(logoFile(), { force: true })
+    return publicSettings()
+  })
+  ipcMain.handle('speakers:find', (_e, project: Project, people: number | null) =>
+    exclusive((signal) => findSpeakers(project, people, signal, report))
+  )
+  ipcMain.handle('cover:preview', (_e, project: Project, options: CoverOptions) => previewCover(project, options))
+  ipcMain.handle('cover:save', (_e, project: Project, options: CoverOptions) => saveCover(project, options))
   ipcMain.handle('update:check', async () => {
     const manifest = await updater.checkForUpdate()
     return manifest && { version: manifest.version }

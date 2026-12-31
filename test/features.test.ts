@@ -1,7 +1,10 @@
+import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { redistribute } from '../src/renderer/src/edit'
 import { applyProfile, PROFILES } from '../src/renderer/src/profiles'
 import { subtitleBox, toAss } from '../src/shared/ass'
+import { EMOJIS, emojiFor } from '../src/shared/emoji'
+import { assignSpeakers } from '../src/shared/speakers'
 import { findCuts, retimed, shift, slice, stripFillers } from '../src/shared/cuts'
 import { countMatches, learnable, replaceAll } from '../src/shared/replace'
 import { alignScript } from '../src/shared/script'
@@ -202,5 +205,38 @@ describe('perfiles por destino', () => {
     expect(result.destination).toBe('redes')
     expect(result.cues.every((c) => c.text.split(' ').length <= 3)).toBe(true)
     expect(result.style.margin).toBeGreaterThan(25)
+  })
+})
+
+describe('personas y emojis', () => {
+  const media = { duration: 10, width: 1080, height: 1920, videoCodec: 'h264', audioCodec: 'aac' }
+  const cue = (id: string, start: number, text: string) => ({ id, start, end: start + 2, text, words: [], doubts: [] })
+  const project = { media, display: 'original', style: DEFAULT_STYLE, cues: [cue('a', 0, 'mi país'), cue('b', 2, 'ganar dinero'), cue('c', 8, 'nada')] } as unknown as Project
+
+  it('da a cada línea quien más habla y numera por orden de aparición', () => {
+    const turns = [
+      { start: 0, end: 1.9, speaker: 5 },
+      { start: 1.9, end: 4, speaker: 2 }
+    ]
+    const result = assignSpeakers(project, turns)
+    expect(result.cues.map((c) => c.speaker)).toEqual([0, 1, undefined])
+    expect(result.speakers!.map((s) => s.name)).toEqual(['Persona 1', 'Persona 2'])
+    expect(toAss(result)).toContain('{\\1c&H00D4FF&}')
+  })
+
+  it('pone el emoji de la primera palabra conocida y respeta lo elegido a mano', () => {
+    expect(project.cues.map((c) => emojiFor(c, { ...project, emojis: true }))).toEqual(['1f30d', '1f4b0', null])
+    expect(emojiFor(project.cues[0], project)).toBeNull()
+    expect(emojiFor({ ...project.cues[0], emoji: '' }, { ...project, emojis: true })).toBeNull()
+    expect(emojiFor({ ...project.cues[2], emoji: '1f525' }, project)).toBe('1f525')
+  })
+
+  it('tiene la imagen de cada emoji', () => {
+    for (const { code } of EMOJIS) expect(existsSync(`resources/emoji/${code}.png`), code).toBe(true)
+  })
+
+  it('no junta en una línea lo que dicen dos personas', () => {
+    const lines = [{ ...cue('a', 0, 'hola que'), speaker: 0 }, { ...cue('b', 2, 'tal estás'), speaker: 1 }]
+    expect(redistribute(lines, null, () => false)).toHaveLength(2)
   })
 })

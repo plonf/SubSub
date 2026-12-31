@@ -1,3 +1,5 @@
+import type { Turn } from './speakers'
+
 export interface Word {
   text: string
   start: number
@@ -23,6 +25,10 @@ export interface Cue {
   confirmed?: boolean
   /** Sitio propio de esta línea, si se movió solo ella. */
   pos?: Point
+  /** Persona que la dice: posición en `Project.speakers`. */
+  speaker?: number
+  /** Emoji elegido a mano; vacío si se quitó. Sin definir, decide la app. */
+  emoji?: string
 }
 
 export type Position = 'bottom' | 'middle' | 'top'
@@ -102,6 +108,31 @@ export interface Project {
   publish?: PublishTexts
   /** Para qué red o formato es el video. */
   destination?: Destination
+  /** Un color por persona, si se separaron las voces. */
+  speakers?: Speaker[]
+  /** Poner un emoji a las palabras conocidas. */
+  emojis?: boolean
+  logo?: LogoPlace
+}
+
+export interface Speaker {
+  name: string
+  color: string
+}
+
+export interface LogoPlace {
+  corner: 'tl' | 'tr' | 'bl' | 'br'
+  /** Ancho, en porcentaje del video. */
+  size: number
+  /** 0 = invisible, 1 = opaco. */
+  opacity: number
+}
+
+export interface CoverOptions {
+  /** Momento del video que se usa de fondo. */
+  time: number
+  title: string
+  style: SubtitleStyle
 }
 
 export type Destination = 'redes' | 'youtube' | 'curso'
@@ -149,6 +180,8 @@ export interface PublicSettings {
   /** Idiomas cuyos modelos de voz ya están descargados. */
   readyLanguages: SpokenLanguage[]
   version: string
+  /** Logo del canal, como data URL. */
+  logo?: string
 }
 
 export interface SettingsUpdate {
@@ -257,5 +290,12 @@ export interface Api {
   installUpdate(): Promise<void>
   cancel(): Promise<void>
   showInFolder(path: string): Promise<void>
+  chooseLogo(): Promise<PublicSettings | null>
+  removeLogo(): Promise<PublicSettings>
+  /** Separa las voces; `people` es cuántas hay, o null si no se sabe. */
+  findSpeakers(project: Project, people: number | null): Promise<Turn[]>
+  /** Imagen de la portada como data URL. */
+  previewCover(project: Project, cover: CoverOptions): Promise<string>
+  saveCover(project: Project, cover: CoverOptions): Promise<string | null>
   onProgress(listener: (progress: Progress) => void): () => void
 }

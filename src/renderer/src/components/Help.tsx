@@ -16,7 +16,7 @@ const STEPS = [
   {
     icon: ListChecks,
     title: 'Revisa lo dudoso',
-    text: 'Las líneas con la etiqueta "Revisar" son las que conviene escuchar. Haz clic en una, corrige el texto o pulsa "Está bien".'
+    text: 'Pulsa "Revisar" para recorrer solo las líneas dudosas: cada una se oye sola. Intro la da por buena, espacio la repite.'
   },
   {
     icon: Palette,
@@ -52,7 +52,10 @@ const FEATURES: [string, [string, string][]][] = [
       ['Palabras clave', 'Se muestran siempre en el color de resaltado.'],
       ['Palabras por subtítulo', 'Reparte todo el texto en líneas de 1, 3, 5 palabras o frases.'],
       ['Guardar mi estilo', 'Pon un nombre y úsalo en otros videos.'],
-      ['Zonas seguras', 'Junto a la barra del video: muestra lo que taparía TikTok, Reels o Shorts.']
+      ['Zonas seguras', 'Junto a la barra del video: muestra lo que taparía TikTok, Reels o Shorts.'],
+      ['Destino', 'Redes, YouTube o Curso cambian de una vez estilo, líneas, zonas y formatos.'],
+      ['Arrastrar', 'Mueve el subtítulo sobre el video; puedes dejar el cambio en todas las líneas o solo en una.'],
+      ['Emojis', 'Aparecen según las palabras. En cada línea puedes cambiarlo o quitarlo.']
     ]
   ],
   [
@@ -62,7 +65,10 @@ const FEATURES: [string, [string, string][]][] = [
       ['Recortar', 'Quita pausas largas y muletillas. La vista previa las salta.'],
       ['Aplicar un guion', 'Pega lo que se dijo y los subtítulos toman ese texto.'],
       ['Sacar clips', 'Exporta tramos sueltos; con tu clave, Claude propone los mejores.'],
-      ['Textos para publicar', 'Títulos, descripción, hashtags y capítulos con Claude.']
+      ['Textos para publicar', 'Títulos, descripción, hashtags y capítulos con Claude.'],
+      ['Color por persona', 'Distingue las voces y da un color a cada una. Revisa el resultado.'],
+      ['Logo del canal', 'Pon tu imagen en una esquina, en este video o en todos los próximos.'],
+      ['Portada con título', 'Elige un momento del video, escribe el título y guarda la imagen.']
     ]
   ],
   [
@@ -78,7 +84,8 @@ const FEATURES: [string, [string, string][]][] = [
     [
       ['Barra espaciadora', 'Reproducir o pausar.'],
       ['Enter', 'Pasa a la línea siguiente; con Mayús escribe un salto de línea.'],
-      [`${MOD}Z / ${MOD}Mayús+Z`, 'Deshacer y rehacer.']
+      [`${MOD}Z / ${MOD}Mayús+Z`, 'Deshacer y rehacer.'],
+      [`${MOD}E`, 'Exportar como la última vez.']
     ]
   ]
 ]

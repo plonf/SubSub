@@ -106,6 +106,7 @@ export function App() {
           onSettings={() => setShowSettings(true)}
           onHelp={() => setHelp('asked')}
           notify={notify}
+          onSettingsSaved={setSettings}
           onOpenFiles={(files) => {
             setLoaded(null)
             setIncoming(files)

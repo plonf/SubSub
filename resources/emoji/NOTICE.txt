@@ -1,0 +1,2 @@
+Imágenes de Noto Emoji (v2.047), de Google: https://github.com/googlefonts/noto-emoji
+Licencia Apache 2.0, en el archivo LICENSE.

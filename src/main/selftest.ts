@@ -4,12 +4,14 @@ import { app } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { emojiFor } from '../shared/emoji'
+import { assignSpeakers } from '../shared/speakers'
 import { toSrt } from '../shared/srt'
 import { PRESETS } from '../shared/styles'
-import { burn, probe } from './ffmpeg'
+import { burn, cover, probe } from './ffmpeg'
 import { ensureModels, modelPaths } from './models'
 import { binary } from './paths'
-import { processVideo } from './pipeline'
+import { findSpeakers, processVideo } from './pipeline'
 
 export async function selfTest(dir: string): Promise<void> {
   const lines: string[] = []
@@ -42,12 +44,23 @@ export async function selfTest(dir: string): Promise<void> {
     const srt = toSrt(project)
     log(srt)
     if (!/país/i.test(srt)) throw new Error('La transcripción no contiene lo esperado.')
+    const turns = await findSpeakers(project, null, signal, () => {})
+    const voices = assignSpeakers(project, turns)
+    log(`Voces distinguidas: ${voices.speakers!.length}`)
+
+    // Con emojis hay imágenes encima del video, además de los subtítulos.
+    const decorated = { ...voices, emojis: true }
+    if (!decorated.cues.some((c) => emojiFor(c, decorated))) throw new Error('No se eligió ningún emoji.')
+    const poster = join(dir, 'portada.jpg')
+    await cover(decorated, { time: 1, title: 'Portada', style: project.style }, poster)
+    log(`Portada: ${(await stat(poster)).size} bytes`)
+
     const out = join(dir, 'muestra-subtitulada.mp4')
-    await burn(project, out, 'original', { signal })
+    await burn(decorated, out, 'original', { signal })
     log(`Video exportado: ${(await stat(out)).size} bytes`)
 
     const short = join(dir, 'muestra-recortada.mp4')
-    await burn(project, short, 'original', { signal, cuts: [{ start: 1, end: 3 }] })
+    await burn(decorated, short, 'original', { signal, cuts: [{ start: 1, end: 3 }] })
     const saved = media.duration - (await probe(short)).duration
     log(`Recortado: ${saved.toFixed(2)} s menos`)
     if (Math.abs(saved - 2) > 0.2) throw new Error('El recorte no quitó lo esperado.')

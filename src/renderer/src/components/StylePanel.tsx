@@ -18,6 +18,8 @@ interface Props {
   onRedistribute: (maxWords: number | null) => void
   destination?: Destination
   onProfile: (profile: Profile) => void
+  emojis: boolean
+  onEmojis: (on: boolean) => void
 }
 
 const WORDS: [string, number | null][] = [
@@ -152,6 +154,10 @@ export function StylePanel(props: Props) {
         <span>Palabras clave</span>
         <input placeholder="gratis, secreto, hoy" value={keywords} onChange={(e) => props.onKeywords(e.target.value)} />
         <small>Se resaltan siempre. Sepáralas con comas.</small>
+      </label>
+      <label className="row">
+        <span>Emojis según las palabras</span>
+        <input type="checkbox" checked={props.emojis} onChange={(e) => props.onEmojis(e.target.checked)} />
       </label>
 
       <label>

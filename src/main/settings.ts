@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LlmModel, PublicSettings, SettingsUpdate } from '../shared/types'
 import { readyLanguages } from './models'
+import { logoFile } from './paths'
 
 interface Stored {
   elevenLabsKey?: string
@@ -53,7 +54,11 @@ export async function publicSettings(): Promise<PublicSettings> {
     hasAnthropicKey: !!s.anthropicKey,
     llmModel: s.llmModel,
     readyLanguages: await readyLanguages(),
-    version: app.getVersion()
+    version: app.getVersion(),
+    logo: await readFile(logoFile()).then(
+      (bytes) => `data:image/png;base64,${bytes.toString('base64')}`,
+      () => undefined
+    )
   }
 }
 

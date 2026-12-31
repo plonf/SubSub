@@ -179,3 +179,35 @@ export async function ensureModels(
     if (!(await allExist(filesOf(MODELS[key])))) await install(MODELS[key], signal, onProgress)
   }
 }
+
+const RELEASES = 'https://github.com/k2-fsa/sherpa-onnx/releases/download'
+
+const SEGMENTATION: Model = {
+  name: 'sherpa-onnx-pyannote-segmentation-3-0',
+  url: `${RELEASES}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2`,
+  sha256: '24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488',
+  size: 6958444,
+  files: ['model.onnx']
+}
+
+const EMBEDDING: Download = {
+  url: `${RELEASES}/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx`,
+  sha256: '98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5',
+  size: 29596979
+}
+
+export const speakerModels = () => ({
+  segmentation: join(modelsDir(), SEGMENTATION.name, 'model.onnx'),
+  embedding: join(modelsDir(), 'voces.onnx')
+})
+
+/** Descarga, la primera vez, lo necesario para separar voces (unos 37 MB). */
+export async function ensureSpeakerModels(signal: AbortSignal | undefined, onProgress: (stage: string, value: number | null) => void) {
+  await mkdir(modelsDir(), { recursive: true })
+  const { segmentation, embedding } = speakerModels()
+  if (!(await exists(segmentation))) await install(SEGMENTATION, signal, onProgress)
+  if (!(await exists(embedding))) {
+    await download(EMBEDDING, `${embedding}.parcial`, signal, (v) => onProgress('Descargando el modelo de voces (solo la primera vez)', v))
+    await rename(`${embedding}.parcial`, embedding)
+  }
+}

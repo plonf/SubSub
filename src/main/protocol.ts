@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, join, normalize, sep } from 'node:path'
 import { Readable } from 'node:stream'
-import { fontsDir } from './paths'
+import { emojiDir, fontsDir } from './paths'
 
 export const ORIGIN = 'app://subsub'
 
@@ -16,6 +16,7 @@ const TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
   '.mp4': 'video/mp4',
   '.m4v': 'video/mp4',
   '.mov': 'video/mp4',
@@ -77,8 +78,9 @@ export function handleProtocol(rendererDir: string): void {
       const path = media.get(rest[0])
       return path ? serve(path, range) : new Response('No encontrado', { status: 404 })
     }
-    const root = area === 'fonts' ? fontsDir() : rendererDir
-    const relative = area === 'fonts' ? rest.join('/') : [area, ...rest].join('/') || 'index.html'
+    const shared = area === 'fonts' ? fontsDir() : area === 'emoji' ? emojiDir() : null
+    const root = shared ?? rendererDir
+    const relative = shared ? rest.join('/') : [area, ...rest].join('/') || 'index.html'
     const path = normalize(join(root, relative))
     if (path !== root && !path.startsWith(root + sep)) return new Response('Prohibido', { status: 403 })
     return serve(path, range)

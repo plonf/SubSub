@@ -3,8 +3,9 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFil
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { toAss } from '../shared/ass'
-import { PEAK_SECONDS, type MediaInfo, type Project, type Resolution, type Span } from '../shared/types'
-import { binary, cacheDir, fontsDir } from './paths'
+import { emojiFor, emojiPlace } from '../shared/emoji'
+import { PEAK_SECONDS, type CoverOptions, type MediaInfo, type Project, type Resolution, type Span } from '../shared/types'
+import { binary, cacheDir, emojiDir, fontsDir, logoFile } from './paths'
 
 export const SAMPLE_RATE = 16000
 
@@ -169,6 +170,100 @@ export function keptSpans(cuts: Span[], duration: number, fps: number): Span[] {
   return kept
 }
 
+/** Una imagen puesta sobre el video, en píxeles del resultado. */
+interface Sticker {
+  file: string
+  width: number
+  x: string
+  y: string
+  opacity: number
+  /** Condición de FFmpeg para mostrarla; sin ella se ve siempre. */
+  when?: string
+}
+
+/** El logo y los emojis. Los copia a la carpeta de trabajo, como las fuentes. */
+async function stickers(project: Project, work: string, width: number, height: number): Promise<Sticker[]> {
+  const found: Sticker[] = []
+  // Las líneas con el mismo emoji en el mismo sitio comparten una sola capa.
+  const groups = new Map<string, { code: string; x: number; y: number; width: number; times: string[] }>()
+  for (const cue of project.cues) {
+    const code = cue.text.trim() ? emojiFor(cue, project) : null
+    if (!code || !/^[0-9a-f]{4,5}$/.test(code)) continue
+    const place = emojiPlace(cue, project)
+    const x = Math.round(place.x * width)
+    const y = Math.round(place.y * height)
+    const size = Math.max(8, Math.round(place.width * width))
+    const key = `${code}:${x}:${y}:${size}`
+    const group = groups.get(key) ?? { code, x, y, width: size, times: [] }
+    group.times.push(`gte(t,${cue.start.toFixed(3)})*lt(t,${cue.end.toFixed(3)})`)
+    groups.set(key, group)
+  }
+  for (const g of groups.values()) {
+    const file = `${g.code}.png`
+    const copied = await copyFile(join(emojiDir(), file), join(work, file)).then(() => true, () => false)
+    if (copied) found.push({ file, width: g.width, x: `${g.x}-w/2`, y: `${g.y}-h/2`, opacity: 1, when: either(g.times) })
+  }
+  const { logo } = project
+  if (logo && (await copyFile(logoFile(), join(work, 'logo.png')).then(() => true, () => false))) {
+    const margin = Math.round(Math.min(width, height) * 0.04)
+    found.push({
+      file: 'logo.png',
+      width: Math.max(8, Math.round((width * logo.size) / 100)),
+      x: logo.corner.endsWith('l') ? `${margin}` : `W-w-${margin}`,
+      y: logo.corner.startsWith('t') ? `${margin}` : `H-h-${margin}`,
+      opacity: logo.opacity
+    })
+  }
+  return found
+}
+
+/** Cadena de filtros: escala, subtítulos y las imágenes; termina en la etiqueta indicada. */
+function composed(video: string[], layers: Sticker[], rest: string[], out: string): string[] {
+  const graph: string[] = []
+  let last = 'base'
+  graph.push(`[0:v:0]${video.join(',')}[base]`)
+  layers.forEach((layer, i) => {
+    graph.push(`[${i + 1}:v]scale=${layer.width}:-1,format=rgba,colorchannelmixer=aa=${layer.opacity}[i${i}]`)
+    const when = layer.when ? `:enable='${layer.when}'` : ''
+    graph.push(`[${last}][i${i}]overlay=x=${layer.x}:y=${layer.y}:format=auto${when}[o${i}]`)
+    last = `o${i}`
+  })
+  graph.push(`[${last}]${rest.join(',')}[${out}]`)
+  return graph
+}
+
+async function prepare(work: string): Promise<void> {
+  await mkdir(join(work, 'fonts'))
+  for (const file of await readdir(fontsDir())) {
+    if (file.endsWith('.ttf')) await copyFile(join(fontsDir(), file), join(work, 'fonts', file))
+  }
+}
+
+/** Un cuadro del video con un título grande, para usarlo de portada. */
+export async function cover(project: Project, options: CoverOptions, out: string, maxHeight?: number): Promise<void> {
+  const { media } = project
+  const work = await mkdtemp(join(tmpdir(), 'subsub-'))
+  try {
+    await prepare(work)
+    const title = { id: 'portada', start: 0, end: 60, text: options.title, words: [], doubts: [] }
+    const style = { ...options.style, animation: 'none' as const, transition: 'none' as const, pos: undefined }
+    const sheet = { ...project, cues: options.title.trim() ? [title] : [], style, display: 'original' as const, speakers: undefined, emojis: false }
+    await writeFile(join(work, 'subs.ass'), toAss(sheet), 'utf8')
+    const layers = await stickers(sheet, work, media.width, media.height)
+    const shrink = maxHeight && media.height > maxHeight ? [`scale=-2:${maxHeight}`] : []
+    const graph = composed([`scale=${media.width}:${media.height}`, 'setsar=1', 'ass=subs.ass:fontsdir=fonts'], layers, [...shrink, 'format=yuvj420p'], 'v')
+    await writeFile(join(work, 'filtros.txt'), graph.join(';\n'), 'utf8')
+    const at = Math.max(0, Math.min(options.time, media.duration - 0.1))
+    await run(
+      'ffmpeg',
+      ['-v', 'error', '-y', '-ss', String(at), '-i', project.videoPath, ...layers.flatMap((l) => ['-i', l.file]), '-filter_complex_script', 'filtros.txt', '-map', '[v]', '-frames:v', '1', '-q:v', '2', out],
+      { cwd: work }
+    )
+  } finally {
+    await discard(work)
+  }
+}
+
 export interface BurnOptions {
   /** Tramos que se quitan, en segundos desde `start`. */
   cuts?: Span[]
@@ -187,10 +282,7 @@ export async function burn(project: Project, out: string, resolution: Resolution
   // Se escribe aparte y se renombra al final: cancelar no destruye una exportación anterior.
   const partial = `${out}.parcial.mp4`
   try {
-    await mkdir(join(work, 'fonts'))
-    for (const file of await readdir(fontsDir())) {
-      if (file.endsWith('.ttf')) await copyFile(join(fontsDir(), file), join(work, 'fonts', file))
-    }
+    await prepare(work)
     await writeFile(join(work, 'subs.ass'), toAss(project), 'utf8')
 
     const short = Math.min(media.width, media.height)
@@ -201,6 +293,7 @@ export async function burn(project: Project, out: string, resolution: Resolution
     const video = [`scale=${even(media.width)}:${even(media.height)}`, 'setsar=1', 'ass=subs.ass:fontsdir=fonts']
     const clip = start === undefined ? [] : ['-ss', String(start), '-t', String(media.duration)]
     const encodeAudio = ['-c:a', 'aac', '-b:a', '192k']
+    const layers = await stickers(project, work, even(media.width), even(media.height))
     let filters: string[]
     let length = media.duration
 
@@ -212,7 +305,7 @@ export async function burn(project: Project, out: string, resolution: Resolution
       length = kept.reduce((n, s) => n + s.end - s.start, 0)
       const half = 0.5 / fps
       const wanted = either(kept.map((s) => `gte(t,${(s.start - half).toFixed(5)})*lt(t,${(s.end - half).toFixed(5)})`))
-      const graph = [`[0:v:0]${[...video, `fps=${rate}`, `select='${wanted}'`, `setpts=N/(${rate})/TB`, 'format=yuv420p'].join(',')}[v]`]
+      const graph = composed(video, layers, [`fps=${rate}`, `select='${wanted}'`, `setpts=N/(${rate})/TB`, 'format=yuv420p'], 'v')
       if (media.audioCodec) {
         graph.push(`[0:a:0]${SYNC},asplit=${kept.length}${kept.map((_, i) => `[s${i}]`).join('')}`)
         kept.forEach((s, i) => graph.push(`[s${i}]atrim=start=${s.start.toFixed(5)}:end=${s.end.toFixed(5)},asetpts=PTS-STARTPTS[t${i}]`))
@@ -222,12 +315,16 @@ export async function burn(project: Project, out: string, resolution: Resolution
       filters = ['-filter_complex_script', 'filtros.txt', '-map', '[v]', ...(media.audioCodec ? ['-map', '[a]', ...encodeAudio] : [])]
     } else {
       const copy = start === undefined && (media.audioCodec === 'aac' || media.audioCodec === 'mp3')
-      filters = ['-map', '0:v:0', '-map', '0:a:0?', '-vf', [...video, 'format=yuv420p'].join(','), ...(copy ? ['-c:a', 'copy'] : encodeAudio)]
+      const audio = copy ? ['-c:a', 'copy'] : encodeAudio
+      if (layers.length) {
+        await writeFile(join(work, 'filtros.txt'), composed(video, layers, ['format=yuv420p'], 'v').join(';\n'), 'utf8')
+        filters = ['-filter_complex_script', 'filtros.txt', '-map', '[v]', '-map', '0:a:0?', ...audio]
+      } else filters = ['-map', '0:v:0', '-map', '0:a:0?', '-vf', [...video, 'format=yuv420p'].join(','), ...audio]
     }
 
     await run(
       'ffmpeg',
-      ['-v', 'error', '-y', ...clip, '-i', project.videoPath, ...filters, '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-movflags', '+faststart', '-progress', 'pipe:1', partial],
+      ['-v', 'error', '-y', ...clip, '-i', project.videoPath, ...layers.flatMap((l) => ['-i', l.file]), ...filters, '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-movflags', '+faststart', '-progress', 'pipe:1', partial],
       { cwd: work, signal, onSeconds: (s) => onProgress?.(Math.min(1, s / length)) }
     )
     await rename(partial, out)

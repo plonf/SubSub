@@ -4,7 +4,8 @@ import { shownText } from '../../../shared/checks'
 import { learnable } from '../../../shared/replace'
 import { LOW_CONFIDENCE } from '../../../shared/segment'
 import { suggestions } from '../../../shared/suggestions'
-import type { Correction, Cue, Display } from '../../../shared/types'
+import { EMOJIS } from '../../../shared/emoji'
+import type { Correction, Cue, Display, Speaker } from '../../../shared/types'
 import { bare } from '../../../shared/timing'
 import { formatTime, parseTime } from '../time'
 
@@ -28,6 +29,8 @@ interface Props {
   onConfirm: (cue: Cue) => void
   onListen: (cue: Cue) => void
   onLearn: (correction: Correction) => void
+  emojis: boolean
+  speakers?: Speaker[]
 }
 
 interface TimeProps {
@@ -107,6 +110,12 @@ export function CueList(props: Props) {
               ) : (
                 <span>
                   {formatTime(cue.start)} → {formatTime(cue.end)}
+                </span>
+              )}
+              {cue.speaker !== undefined && props.speakers?.[cue.speaker] && (
+                <span className="who">
+                  <i style={{ background: props.speakers[cue.speaker].color }} />
+                  {props.speakers[cue.speaker].name}
                 </span>
               )}
               {found.length > 0 && <span className="badge">Revisar</span>}
@@ -201,6 +210,37 @@ export function CueList(props: Props) {
                   </button>
                   {i < cues.length - 1 && <button onClick={() => props.onMerge(cue)}>Unir con la siguiente</button>}
                   <button onClick={() => props.onDelete(cue)}>Eliminar</button>
+                  <select
+                    aria-label="Emoji"
+                    title="Emoji de esta línea"
+                    value={cue.emoji === undefined ? 'auto' : cue.emoji || 'none'}
+                    onChange={(e) =>
+                      props.onChange({ ...cue, emoji: e.target.value === 'auto' ? undefined : e.target.value === 'none' ? '' : e.target.value })
+                    }
+                  >
+                    <option value="auto">{props.emojis ? 'Emoji automático' : 'Sin emoji'}</option>
+                    {props.emojis && <option value="none">Sin emoji aquí</option>}
+                    {EMOJIS.map((item) => (
+                      <option key={item.code} value={item.code}>
+                        {item.char}
+                      </option>
+                    ))}
+                  </select>
+                  {props.speakers && (
+                    <select
+                      aria-label="Persona"
+                      title="Quién dice esta línea"
+                      value={cue.speaker ?? ''}
+                      onChange={(e) => props.onChange({ ...cue, speaker: e.target.value ? Number(e.target.value) : undefined })}
+                    >
+                      <option value="">Sin persona</option>
+                      {props.speakers.map((s, i) => (
+                        <option key={i} value={i}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </>
             ) : (

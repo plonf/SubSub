@@ -12,6 +12,8 @@ asarUnpack:
 extraResources:
   - from: resources/fonts
     to: fonts
+  - from: resources/emoji
+    to: emoji
 npmRebuild: false
 
 win:
