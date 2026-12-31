@@ -11,6 +11,8 @@ import { formatTime, parseTime } from '../time'
 import { MenuButton, type MenuItem } from '../ui'
 
 interface Props {
+  /** Si está, solo se ven estas líneas. */
+  only?: Set<string>
   cues: Cue[]
   issues: Map<string, string[]>
   display: Display
@@ -102,6 +104,7 @@ function Found({ text, find, current }: { text: string; find: string; current: n
 /** Se redibuja solo cuando cambia algo de la lista, no en cada cuadro del video. */
 export const CueList = memo(function CueList(props: Props) {
   const { cues, issues, display, selected, active, translated } = props
+  const first = props.only ? cues.find((c) => props.only!.has(c.id))?.id : cues[0]?.id
   const list = useRef<HTMLOListElement>(null)
   const cursor = useRef<number | null>(null)
   /** Texto que había al empezar a escribir, para aprender de la corrección. */
@@ -128,6 +131,8 @@ export const CueList = memo(function CueList(props: Props) {
   return (
     <ol className="cues" ref={list}>
       {cues.map((cue, i) => {
+        // Con el filtro puesto se saltan líneas, pero cada una conserva su número.
+        if (props.only && !props.only.has(cue.id)) return null
         const open = selected === cue.id
         const found = issues.get(cue.id) ?? []
         return (
@@ -135,7 +140,7 @@ export const CueList = memo(function CueList(props: Props) {
             key={cue.id}
             data-selected={open}
             // Con Tab se llega a la línea elegida y con las flechas se recorre la lista.
-            tabIndex={open || (!selected && i === 0) ? 0 : -1}
+            tabIndex={open || (!selected && cue.id === first) ? 0 : -1}
             aria-current={open || undefined}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.target !== e.currentTarget) return

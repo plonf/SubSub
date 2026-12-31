@@ -293,9 +293,15 @@ function askClaude<T>(stage: string, project: Project, work: (context: LlmContex
 }
 
 async function importSubtitles(video: OpenedVideo, style: SubtitleStyle) {
+  const cues = await chooseSubtitles(video.videoPath)
+  if (!cues) return null
+  return exclusive((signal) => importProject(video, cues, style, signal, report))
+}
+
+async function chooseSubtitles(videoPath: string) {
   const chosen = await dialog.showOpenDialog(window!, {
     title: 'Elige el archivo de subtítulos',
-    defaultPath: dirname(video.videoPath),
+    defaultPath: dirname(videoPath),
     properties: ['openFile'],
     filters: [{ name: 'Subtítulos', extensions: ['srt', 'vtt'] }]
   })
@@ -308,7 +314,7 @@ async function importSubtitles(video: OpenedVideo, style: SubtitleStyle) {
   } catch {
     text = new TextDecoder('windows-1252').decode(bytes)
   }
-  return exclusive((signal) => importProject(video, parseSubtitles(text), style, signal, report))
+  return parseSubtitles(text)
 }
 
 async function chooseVideos(): Promise<OpenedVideo[]> {
@@ -348,7 +354,11 @@ async function installUpdate(): Promise<void> {
 
 function registerIpc(): void {
   ipcMain.handle('settings:get', () => publicSettings())
-  ipcMain.handle('settings:save', (_e, update) => saveSettings(update))
+  ipcMain.handle('settings:save', async (e, update) => {
+    const settings = await saveSettings(update)
+    if (e.sender !== window?.webContents) window?.webContents.send('settings-changed')
+    return settings
+  })
   ipcMain.handle('video:choose', () => chooseVideos())
   ipcMain.handle('video:import', (_e, video: OpenedVideo, style: SubtitleStyle) => importSubtitles(video, style))
   ipcMain.handle('video:open', (_e, path: string) => openVideo(path))
@@ -373,7 +383,11 @@ function registerIpc(): void {
       return { project, warnings: warning ? [warning] : [] }
     })
   )
-  ipcMain.handle('project:list', () => listProjects())
+  ipcMain.handle('project:list', async () => {
+    const projects = await listProjects()
+    await refreshMenu()
+    return projects
+  })
   ipcMain.handle('project:load', (_e, id: string) =>
     exclusive(async (signal) => {
       const { project, peaks } = await store.loadProject(id)
@@ -391,7 +405,18 @@ function registerIpc(): void {
       event.returnValue = null
     }
   })
-  ipcMain.handle('project:delete', (_e, id: string) => store.deleteProject(id))
+  ipcMain.handle('project:delete', async (_e, id: string) => {
+    await store.deleteProject(id)
+    await refreshMenu()
+  })
+  ipcMain.handle('subtitles:read', async (_e, project: Project) => {
+    const cues = await chooseSubtitles(project.videoPath)
+    if (!cues) return null
+    const inside = cues.filter((c) => c.start < project.media.duration)
+    if (!inside.length) throw new Error('El archivo no tiene subtítulos que caigan dentro del video.')
+    return inside
+  })
+  ipcMain.handle('settings:window', () => openSettingsWindow())
   ipcMain.handle('project:export', (_e, request: ExportRequest) => exportProject(request))
   ipcMain.handle('project:export-clips', (_e, project: Project, clips: Clip[], resolution: Resolution, cut: boolean) =>
     exportClips(project, clips, resolution, cut)
@@ -419,8 +444,10 @@ function registerIpc(): void {
   )
   ipcMain.handle('cover:preview', (_e, project: Project, options: CoverOptions) => previewCover(project, options))
   ipcMain.handle('cover:save', (_e, project: Project, options: CoverOptions) => saveCover(project, options))
-  ipcMain.handle('update:check', async () => {
+  ipcMain.handle('update:check', async (e) => {
     const manifest = await updater.checkForUpdate()
+    // Se buscó desde Ajustes: que la ventana principal también lo sepa.
+    if (manifest && e.sender !== window?.webContents) sendCommand('update')
     return manifest && { version: manifest.version }
   })
   ipcMain.handle('update:install', () => installUpdate())
@@ -429,7 +456,54 @@ function registerIpc(): void {
   ipcMain.handle('shell:show', (_e, path: string) => shell.showItemInFolder(path))
 }
 
-const sendCommand = (command: Command) => window?.webContents.send('command', command)
+let settingsWindow: BrowserWindow | null = null
+
+function sendCommand(command: Command): void {
+  // Con la ventana de Ajustes delante, deshacer es de sus campos, no del video.
+  if (settingsWindow?.isFocused() && (command === 'undo' || command === 'redo')) return settingsWindow.webContents[command]()
+  // En Mac la app sigue abierta sin ventana.
+  if (!window) return createWindow()
+  window.webContents.send('command', command)
+}
+
+let editing = false
+/** El menú lista los últimos videos y apaga lo que solo sirve con uno abierto. */
+async function refreshMenu(): Promise<void> {
+  const recents = (await store.listProjects())
+    .filter((p) => !p.missing)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 8)
+  setMenu(editing, sendCommand, recents)
+}
+
+const background = () => (nativeTheme.shouldUseDarkColors ? '#17181c' : '#f5f5f7')
+
+/** Las páginas nunca navegan fuera de la app ni abren ventanas. */
+function contain(target: BrowserWindow): void {
+  target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  target.webContents.on('will-navigate', (event) => event.preventDefault())
+}
+
+const page = (query = '') => (process.env.ELECTRON_RENDERER_URL ?? `${ORIGIN}/index.html`) + query
+
+/** Ventana de Ajustes, como la usan las apps de Mac. */
+function openSettingsWindow(): void {
+  if (settingsWindow) return settingsWindow.focus()
+  settingsWindow = new BrowserWindow({
+    width: 540,
+    height: 620,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    backgroundColor: background(),
+    title: 'Ajustes',
+    webPreferences: { preload: join(here, '../preload/index.cjs'), sandbox: true, contextIsolation: true }
+  })
+  contain(settingsWindow)
+  settingsWindow.on('closed', () => (settingsWindow = null))
+  void settingsWindow.loadURL(page('?ajustes'))
+}
 
 /** Colores de los botones de la ventana en Windows, iguales a la barra de la app. */
 const overlay = () => ({
@@ -445,7 +519,7 @@ function createWindow(): void {
     height: 900,
     minWidth: 1040,
     minHeight: 680,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#17181c' : '#f5f5f7',
+    backgroundColor: background(),
     title: 'SubSub',
     // La barra de la app hace de barra de título; los botones de la ventana siguen siendo los del sistema.
     ...(process.platform === 'darwin'
@@ -453,9 +527,7 @@ function createWindow(): void {
       : { titleBarStyle: 'hidden' as const, titleBarOverlay: overlay() }),
     webPreferences: { preload: join(here, '../preload/index.cjs'), sandbox: true, contextIsolation: true }
   })
-  // La app nunca navega fuera de sí misma ni abre ventanas.
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', (event) => event.preventDefault())
+  contain(window)
   window.on('close', (event) => {
     if (!busy()) return
     const answer = dialog.showMessageBoxSync(window!, {
@@ -469,9 +541,11 @@ function createWindow(): void {
     if (answer === 0) event.preventDefault()
     else cancelAll()
   })
-  window.on('closed', () => (window = null))
-  const dev = process.env.ELECTRON_RENDERER_URL
-  void window.loadURL(dev ?? `${ORIGIN}/index.html`)
+  window.on('closed', () => {
+    window = null
+    settingsWindow?.close()
+  })
+  void window.loadURL(page())
 }
 
 const argument = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
@@ -507,14 +581,17 @@ app.whenReady().then(async () => {
   void store.trimCache().catch(() => {})
   handleProtocol(join(here, '../renderer'))
   registerIpc()
-  setMenu(false, sendCommand)
-  ipcMain.on('menu:editing', (_e, editing: boolean) => setMenu(editing, sendCommand))
+  void refreshMenu()
+  ipcMain.on('menu:editing', (_e, on: boolean) => {
+    editing = on
+    void refreshMenu()
+  })
   nativeTheme.on('updated', () => {
     if (process.platform !== 'darwin') window?.setTitleBarOverlay(overlay())
-    window?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#17181c' : '#f5f5f7')
+    for (const open of BrowserWindow.getAllWindows()) open.setBackgroundColor(background())
   })
   createWindow()
-  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow())
+  app.on('activate', () => !window && createWindow())
 })
 
 app.on('window-all-closed', () => {

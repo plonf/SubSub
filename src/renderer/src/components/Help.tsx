@@ -1,30 +1,30 @@
-import { Download, Film, Languages, ListChecks, Palette } from 'lucide-react'
 import { useState } from 'react'
 import { Actions, Dialog, MAC, MOD } from '../ui'
+import { ChooseLanguage, ChooseStyle, ChooseVideo, Export, ReviewLines } from './Illustrations'
 
 const STEPS = [
   {
-    icon: Film,
+    picture: ChooseVideo,
     title: 'Elige tu video',
     text: 'Arrástralo a la ventana o haz clic en el recuadro; si eliges varios, se procesan en cola. El original no se toca.'
   },
   {
-    icon: Languages,
+    picture: ChooseLanguage,
     title: 'Di qué idioma se habla',
     text: 'Elige Español, Inglés o los dos mezclados. Con un solo idioma hay menos errores. Pulsa Subtitular y espera: la primera vez se descarga el modelo de voz.'
   },
   {
-    icon: ListChecks,
+    picture: ReviewLines,
     title: 'Revisa lo dudoso',
     text: 'Pulsa "Revisar" para recorrer solo las líneas dudosas: cada una se oye sola. Intro la da por buena, espacio la repite.'
   },
   {
-    icon: Palette,
+    picture: ChooseStyle,
     title: 'Dale tu estilo',
     text: 'A la derecha eliges un estilo ya hecho o cambias letra, tamaño, colores, posición y animación. Lo que ves es lo que se exporta.'
   },
   {
-    icon: Download,
+    picture: Export,
     title: 'Exporta',
     text: 'Con "Exportar" guardas el video ya subtitulado, o los subtítulos como SRT, VTT o texto con tiempos.'
   }
@@ -42,7 +42,10 @@ const FEATURES: [string, [string, string][]][] = [
       ['▶ Oír', 'Reproduce solo esa línea. Puedes bajar la velocidad junto a la barra del video.'],
       ['Partirlas', 'Si cambias a una letra grande, divide de una vez las líneas que no caben.'],
       ['Sugerencias', 'En una línea dudosa, un botón cambia la palabra por la otra lectura posible.'],
-      ['Deshacer / Rehacer', 'Vuelve atrás sin miedo.']
+      ['Deshacer / Rehacer', 'Vuelve atrás sin miedo.'],
+      ['Con dudas', 'Sobre la lista, muestra solo las líneas que conviene revisar.'],
+      ['Importar subtítulos', 'En Herramientas: cambia las líneas por las de un SRT o VTT.'],
+      ['Paneles', 'Arrastra sus bordes para cambiar el ancho, u ocúltalos con los botones de arriba.']
     ]
   ],
   [
@@ -99,6 +102,7 @@ const FEATURES: [string, [string, string][]][] = [
       [MAC ? '⌥Espacio' : 'Ctrl+Espacio', 'Oír la línea.'],
       [`${MOD}O`, 'Abrir un video.'],
       [`${MOD}E`, 'Exportar como la última vez.'],
+      [`${MOD}1 / ${MOD}2`, 'Mostrar u ocultar los paneles de los lados.'],
       [`${MOD},`, 'Ajustes.']
     ]
   ]
@@ -141,9 +145,7 @@ export function Help({ firstTime, onClose }: { firstTime: boolean; onClose: () =
           <>
             <p className="muted">{firstTime ? 'Bienvenido a SubSub' : 'Cómo usar SubSub'}</p>
             <div className="step" key={step}>
-              <span className="step-icon" aria-hidden>
-                <current.icon />
-              </span>
+              <current.picture />
               <h2>
                 {step + 1}. {current.title}
               </h2>

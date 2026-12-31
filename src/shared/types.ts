@@ -284,6 +284,10 @@ export type Tool = 'replace' | 'cuts' | 'script' | 'clips' | 'publish' | 'vertic
 /** Lo que se puede pedir desde el menú del sistema o el teclado. */
 export type Command =
   | 'open'
+  | 'import'
+  | 'toggle-lines'
+  | 'toggle-style'
+  | `recent:${string}`
   | 'home'
   | 'export'
   | 'quick-export'
@@ -318,6 +322,11 @@ export interface Api {
   /** Guarda antes de que la ventana se cierre. */
   saveProjectNow(project: Project): void
   deleteProject(id: string): Promise<void>
+  /** Pide un SRT o VTT y devuelve sus líneas, para reemplazar las del video abierto. */
+  readSubtitles(project: Project): Promise<Cue[] | null>
+  /** En Mac los ajustes van en su propia ventana. */
+  openSettingsWindow(): Promise<void>
+  onSettingsChanged(listener: () => void): () => void
   export(request: ExportRequest): Promise<string | null>
   exportClips(project: Project, clips: Clip[], resolution: Resolution, cut: boolean): Promise<string | null>
   /** Crea un proyecto a partir de un SRT o VTT ya hecho. */

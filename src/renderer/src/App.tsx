@@ -6,12 +6,14 @@ import { Editor } from './components/Editor'
 import { ExportStatus, type ExportState } from './components/ExportStatus'
 import { Help } from './components/Help'
 import { Home } from './components/Home'
+import { Preparing, type Step } from './components/Preparing'
 import { SettingsDialog } from './components/SettingsDialog'
 import { Success } from './components/Success'
-import { Actions, Asker, Dialog, plural } from './ui'
+import { Actions, Asker, Dialog, MAC, plural } from './ui'
 
-/** `label` añade al aviso de progreso de qué video se trata. */
-export type Run = <T>(work: (label: (text: string, picture?: string) => void) => Promise<T>) => Promise<T | undefined>
+/** `label` añade al aviso de progreso de qué video se trata; con los pasos, ocupa la pantalla. */
+export type Label = (text: string, picture?: string, steps?: Step[]) => void
+export type Run = <T>(work: (label: Label) => Promise<T>) => Promise<T | undefined>
 
 /**
  * Exporta sin bloquear la app. Devuelve el archivo creado y si el avance se mostró aparte;
@@ -52,7 +54,7 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [help, setHelp] = useState<'first' | 'asked' | null>(() => (localStorage.getItem('tutorialSeen') ? null : 'first'))
   const [ready, setReady] = useState('')
-  const [label, setLabel] = useState<{ text: string; picture?: string }>({ text: '' })
+  const [label, setLabel] = useState<{ text: string; picture?: string; steps?: Step[] }>({ text: '' })
   const [exported, setExported] = useState<{ progress: Progress } | { path: string; done: string } | null>(null)
   /** La exportación en curso; `started` cuando ya muestra su avance. */
   const exporting = useRef<{ started: boolean } | null>(null)
@@ -77,6 +79,8 @@ export function App() {
     void window.api.checkUpdate().then(setUpdate, () => {})
     return window.api.onProgress(setProgress)
   }, [])
+  // Lo que se guarda en la ventana de Ajustes se ve aquí al momento.
+  useEffect(() => window.api.onSettingsChanged(() => void window.api.getSettings().then(setSettings)), [])
 
   useEffect(
     () =>
@@ -97,7 +101,10 @@ export function App() {
     setMessage(null)
     setLabel({ text: '' })
     try {
-      return await work((text, picture) => setLabel({ text, picture }))
+      return await work((text, picture, steps) => {
+        setProgress(null)
+        setLabel({ text, picture, steps })
+      })
     } catch (error) {
       const text = (error as Error).message
       if (text !== 'CANCELADO') setMessage(notice([text], 'error'))
@@ -144,12 +151,22 @@ export function App() {
     if (command === 'open') {
       setLoaded(null)
       setWantsOpen(true)
-    } else if (command === 'settings') setShowSettings(true)
+    } else if (command === 'settings') openSettings()
+    else if (command.startsWith('recent:')) {
+      const id = command.slice(7)
+      // El que ya está abierto no se relee: podría perder cambios sin guardar.
+      if (!busy && id !== loaded?.project.id) void open(id)
+    }
     else if (command === 'help') setHelp('asked')
     else if (command === 'update') void checkUpdate()
     else return false
     return true
   })
+
+  function openSettings() {
+    if (MAC) void window.api.openSettingsWindow()
+    else setShowSettings(true)
+  }
 
   async function checkUpdate() {
     try {
@@ -187,7 +204,7 @@ export function App() {
           onExport={runExport}
           exporting={!!exported && 'progress' in exported}
           onClose={() => setLoaded(null)}
-          onSettings={() => setShowSettings(true)}
+          onSettings={openSettings}
           onHelp={() => setHelp('asked')}
           notify={notify}
           onSettingsSaved={setSettings}
@@ -201,7 +218,7 @@ export function App() {
           settings={settings}
           run={run}
           open={open}
-          onSettings={() => setShowSettings(true)}
+          onSettings={openSettings}
           onHelp={() => setHelp('asked')}
           notify={notify}
           incoming={incoming}
@@ -286,17 +303,34 @@ export function App() {
       <Asker />
 
       {busy && (
-        <Dialog title="Trabajando" onClose={() => {}} className="progress" locked hideTitle>
-          {label.picture && <img src={label.picture} alt="" />}
-          {label.text && <strong>{label.text}</strong>}
-          <p role="status">{progress?.stage ?? 'Un momento…'}</p>
-          <progress value={progress?.value ?? undefined} max={1} />
-          {progress?.value != null && (
-            <span className="muted">
-              {Math.round(progress.value * 100)} %{remaining && ` · ${remaining}`}
-            </span>
+        <Dialog title="Trabajando" onClose={() => {}} className={`progress ${label.steps ? 'full' : ''}`} locked hideTitle>
+          {label.steps ? (
+            <>
+              <div className="drag" />
+              <Preparing
+                key={label.text}
+                name={label.text}
+                picture={label.picture}
+                steps={label.steps}
+                progress={progress}
+                remaining={remaining}
+                onCancel={() => void window.api.cancel()}
+              />
+            </>
+          ) : (
+            <>
+              {label.picture && <img src={label.picture} alt="" />}
+              {label.text && <strong>{label.text}</strong>}
+              <p role="status">{progress?.stage ?? 'Un momento…'}</p>
+              <progress value={progress?.value ?? undefined} max={1} />
+              {progress?.value != null && (
+                <span className="muted">
+                  {Math.round(progress.value * 100)} %{remaining && ` · ${remaining}`}
+                </span>
+              )}
+              <button onClick={() => void window.api.cancel()}>Cancelar</button>
+            </>
           )}
-          <button onClick={() => void window.api.cancel()}>Cancelar</button>
         </Dialog>
       )}
     </>

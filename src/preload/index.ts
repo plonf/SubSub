@@ -24,6 +24,13 @@ const api: Api = {
   saveProject: (project) => call('project:save', project),
   saveProjectNow: (project) => void ipcRenderer.sendSync('project:save-now', project),
   deleteProject: (id) => call('project:delete', id),
+  readSubtitles: (project) => call('subtitles:read', project),
+  openSettingsWindow: () => call('settings:window'),
+  onSettingsChanged: (listener) => {
+    const handler = () => listener()
+    ipcRenderer.on('settings-changed', handler)
+    return () => ipcRenderer.removeListener('settings-changed', handler)
+  },
   export: (request) => call('project:export', request),
   exportClips: (project, clips, resolution, cut) => call('project:export-clips', project, clips, resolution, cut),
   publishTexts: (project) => call('project:publish', project),

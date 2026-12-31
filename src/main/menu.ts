@@ -5,7 +5,7 @@ import type { Command } from '../shared/types'
  * El menú del sistema, en español. En Windows no se ve (la barra de título es de la app),
  * y los atajos los atiende la ventana: aquí solo se muestran.
  */
-export function setMenu(editing: boolean, send: (command: Command) => void): void {
+export function setMenu(editing: boolean, send: (command: Command) => void, recents: { id: string; name: string }[]): void {
   const mac = process.platform === 'darwin'
 
   const item = (label: string, command: Command, accelerator?: string, always = false): MenuItemConstructorOptions => ({
@@ -22,7 +22,15 @@ export function setMenu(editing: boolean, send: (command: Command) => void): voi
       label: 'Archivo',
       submenu: [
         item('Abrir video…', 'open', 'CmdOrCtrl+O', true),
+        {
+          label: 'Abrir reciente',
+          enabled: recents.length > 0,
+          // Un & solo se tomaría como marca de atajo en Windows.
+          submenu: recents.map((p) => item(p.name.replaceAll('&', '&&'), `recent:${p.id}`, undefined, true))
+        },
         item('Volver a Inicio', 'home'),
+        separator,
+        item('Importar subtítulos…', 'import'),
         separator,
         item('Exportar…', 'export', 'CmdOrCtrl+Shift+E'),
         item('Exportar como la última vez', 'quick-export', 'CmdOrCtrl+E'),
@@ -76,7 +84,15 @@ export function setMenu(editing: boolean, send: (command: Command) => void): voi
         item('Textos para publicar', 'tool:publish')
       ]
     },
-    { label: 'Visualización', submenu: [{ role: 'togglefullscreen', label: 'Pantalla completa' }] },
+    {
+      label: 'Visualización',
+      submenu: [
+        item('Mostrar u ocultar las líneas', 'toggle-lines', 'CmdOrCtrl+1'),
+        item('Mostrar u ocultar el estilo', 'toggle-style', 'CmdOrCtrl+2'),
+        separator,
+        { role: 'togglefullscreen', label: 'Pantalla completa' }
+      ]
+    },
     ...(mac
       ? [
           {

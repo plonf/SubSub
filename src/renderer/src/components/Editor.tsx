@@ -7,10 +7,13 @@ import {
   Download,
   Ellipsis,
   FileText,
+  FolderInput,
   Image,
   Languages,
   ListChecks,
   Megaphone,
+  PanelLeft,
+  PanelRight,
   Plus,
   Redo2,
   Scissors,
@@ -37,6 +40,7 @@ import type { Export, Run } from '../App'
 import { dispatch, useCommands } from '../commands'
 import { mergeCues, newId, redistribute, retime, splitCue, splitLong } from '../edit'
 import { lastExport, rememberExport, remember } from '../prefs'
+import { Splitter, usePanels } from '../panels'
 import { useStable } from '../stable'
 import { applyProfile, profileOf, type Profile } from '../profiles'
 import { exportSummary } from './ExportDialog'
@@ -89,6 +93,8 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
   const stopAt = useRef<number | null>(null)
   const video = useRef<HTMLVideoElement>(null)
   const [tool, setTool] = useState<Tool | null>(null)
+  const panels = usePanels()
+  const [onlyDoubtful, setOnlyDoubtful] = useState(false)
   const [find, setFind] = useState('')
   const [replacement, setReplacement] = useState('')
   /** Coincidencia de la búsqueda en la que se está. */
@@ -186,6 +192,7 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
       if (e.code === 'Space' && (MAC ? e.altKey : e.ctrlKey)) run('listen')
       else if (mod && letter === 'e') run(e.shiftKey ? 'export' : 'quick-export')
       else if (mod && letter === 'f') run('find')
+      else if (mod && (e.key === '1' || e.key === '2')) run(e.key === '1' ? 'toggle-lines' : 'toggle-style')
       else if (mod && letter === 'enter') run('confirm')
       else if (mod) {
         // Dentro de un campo, deshacer es cosa del campo.
@@ -209,12 +216,18 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
 
   const openTool = (name: Tool) => {
     video.current?.pause()
+    // La búsqueda vive en el panel de líneas y recorre todas.
+    if (name === 'replace') {
+      panels.show('lines')
+      setOnlyDoubtful(false)
+    }
     setTool(name)
   }
 
   const step = (by: number) => {
-    const at = project.cues.findIndex((c) => c.id === selected)
-    const next = project.cues[at < 0 ? 0 : at + by]
+    const lines = only ? project.cues.filter((c) => only.has(c.id)) : project.cues
+    const at = lines.findIndex((c) => c.id === selected)
+    const next = lines[at < 0 ? 0 : at + by]
     if (!next) return
     select(next)
     // Quien recorre la lista con el teclado sigue en ella.
@@ -246,6 +259,9 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
     else if (command === 'export') setChoosing(true)
     else if (command === 'quick-export') void quickExport()
     else if (command === 'find') openTool('replace')
+    else if (command === 'toggle-lines') panels.toggle('lines')
+    else if (command === 'toggle-style') panels.toggle('style')
+    else if (command === 'import') void importLines()
     else if (command === 'previous') step(-1)
     else if (command === 'next') step(1)
     else if (command === 'start-here' || command === 'end-here' || command === 'listen' || command === 'confirm') {
@@ -288,6 +304,12 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
   )
   const doubtful = project.cues.filter((c) => issues.get(c.id)!.length)
   const ass = useMemo(() => toAss(shown), [shown])
+  const filtering = onlyDoubtful && doubtful.length > 0
+  /** La línea abierta se queda aunque deje de tener dudas, para no perderla mientras se corrige. */
+  const only = useMemo(
+    () => (filtering ? new Set(project.cues.filter((c) => c.id === selected || issues.get(c.id)!.length).map((c) => c.id)) : undefined),
+    [filtering, project.cues, issues, selected]
+  )
   const active = project.cues.find((c) => time >= c.start && time < c.end)?.id ?? null
 
   // Durante la reproducción la lista sigue al video, salvo mientras se escribe.
@@ -301,7 +323,23 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
     if (reviewing && current && !current.confirmed) listen(current)
   }, [reviewing, selected])
 
+  /** Reemplaza las líneas por las de un archivo ya hecho; se puede deshacer. */
+  const importLines = async () => {
+    video.current?.pause()
+    const cues = await run(() => window.api.readSubtitles(project))
+    if (!cues) return
+    const ok = await ask({
+      title: `¿Reemplazar las líneas actuales por las ${cues.length} del archivo?`,
+      detail: 'Puedes deshacerlo.',
+      ok: 'Reemplazar'
+    })
+    if (!ok) return
+    commit({ ...latest.current, cues, translationLanguage: null, display: 'original' })
+    setSelected(cues[0].id)
+  }
+
   const startReview = () => {
+    panels.show('lines')
     const from = project.cues.findIndex((c) => c.id === selected)
     const first = doubtful.find((c) => project.cues.indexOf(c) >= from) ?? doubtful[0]
     if (!first) return
@@ -474,6 +512,8 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
 
   const setDisplay = (display: Display) => commit({ ...project, display })
 
+  const resizeLines = useStable((width?: number) => panels.resize('lines', width))
+  const resizeStyle = useStable((width?: number) => panels.resize('style', width))
   const onEditing = useStable(pause)
   const onConfirm = useStable(confirmCue)
   const onListen = useStable(listen)
@@ -500,7 +540,8 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
 
   return (
     <div
-      className="editor"
+      className={`editor ${panels.className}`}
+      style={panels.style}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault()
@@ -517,6 +558,24 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
           Inicio
         </button>
         <strong title={project.videoPath}>{project.name}</strong>
+        <button
+          className="icon ghost"
+          onClick={() => panels.toggle('lines')}
+          aria-pressed={panels.shown('lines')}
+          aria-label="Panel de líneas"
+          title={`Mostrar u ocultar las líneas (${MOD}1)`}
+        >
+          <PanelLeft />
+        </button>
+        <button
+          className="icon ghost"
+          onClick={() => panels.toggle('style')}
+          aria-pressed={panels.shown('style')}
+          aria-label="Panel de estilo"
+          title={`Mostrar u ocultar el estilo (${MOD}2)`}
+        >
+          <PanelRight />
+        </button>
         <button className="icon ghost" onClick={undo} disabled={!history.past.length} aria-label="Deshacer" title={`Deshacer (${MOD}Z)`}>
           <Undo2 />
         </button>
@@ -541,6 +600,13 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
               separator: false,
               onSelect: () => (settings.hasAnthropicKey ? void translate(to) : onSettings())
             })),
+            {
+              label: 'Importar subtítulos…',
+              icon: <FolderInput />,
+              hint: '',
+              separator: false,
+              onSelect: () => void importLines()
+            },
             ...(
               [
                 ['replace', 'Buscar y reemplazar', <Search />, `${MOD}F`, true],
@@ -589,6 +655,7 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
       </header>
 
       <section className="left">
+        <Splitter side="lines" onResize={resizeLines} />
         {reviewing && (
           <ReviewPanel
             cue={current && (!current.confirmed || doubtful.length) ? current : null}
@@ -630,6 +697,16 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
             Línea
           </button>
         </div>
+        {doubtful.length > 0 && tool !== 'replace' && (
+          <div className="segmented filter" role="radiogroup" aria-label="Qué líneas se ven">
+            {[false, true].map((value) => (
+              <label key={String(value)}>
+                <input type="radio" name="filter" checked={filtering === value} onChange={() => setOnlyDoubtful(value)} />
+                <span>{value ? `Con dudas (${doubtful.length})` : `Todas (${project.cues.length})`}</span>
+              </label>
+            ))}
+          </div>
+        )}
         {tool === 'replace' && (
           <div className="replace" onKeyDown={(e) => e.key === 'Escape' && setTool(null)}>
             <div className="find">
@@ -674,6 +751,7 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
         <CueList
           onLearn={setLearned}
           translated={!!project.translationLanguage}
+          only={only}
           onEditing={onEditing}
           onConfirm={onConfirm}
           onListen={onListen}
@@ -754,6 +832,7 @@ export function Editor({ loaded, settings, run, onExport, exporting, onClose, on
       />
 
       <StylePanel
+        onResize={resizeStyle}
         style={project.style}
         display={project.display}
         onChange={onStyle}

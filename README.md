@@ -37,6 +37,10 @@ Para pasar un video horizontal a vertical: **Herramientas → Vertical automáti
 quien mueve la boca y, en la duda, a la cara más grande; en cada línea puedes forzar izquierda, centro
 o derecha.
 
+Los paneles de los lados se pueden ensanchar u ocultar, y sobre la lista puedes ver solo las líneas
+con dudas. Si ya tienes un SRT o VTT, **Herramientas → Importar subtítulos** cambia las líneas por las
+del archivo.
+
 La exportación avanza en una esquina y mientras tanto puedes seguir trabajando. Los atajos están en
 **Ayuda** (Espacio, flechas, I / O, Ctrl o ⌘ con Intro, O, E y coma) y en Mac también en la barra de
 menús.

@@ -17,6 +17,7 @@ import { allStyles, corrections, defaultLogo } from '../prefs'
 import { applyProfile, PROFILES, profileOf, profileStyle } from '../profiles'
 import { formatDate, formatTime } from '../time'
 import { ask, MenuButton, plural } from '../ui'
+import type { Step } from './Preparing'
 import { StyleSample } from './StyleSample'
 
 interface Props {
@@ -136,11 +137,25 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
     !video!.existingProjectId ||
     (await ask({ title: 'Este video ya tiene subtítulos', detail: 'Se reemplazan por los nuevos.', ok: 'Reemplazar' }))
 
+  /** Lo que se va a hacer con cada video, para mostrar por dónde va. */
+  const steps = (): Step[] => {
+    const claude = settings.hasAnthropicKey
+    return [
+      ...(engine === 'local' && downloadSize(language, settings.readyLanguages)
+        ? [{ name: 'Descargar el modelo de voz (solo la primera vez)', match: /modelo/ }]
+        : []),
+      { name: 'Extraer el audio', match: /Extrayendo/ },
+      { name: 'Transcribir', match: /Transcribiendo/ },
+      ...(review && claude ? [{ name: 'Revisar el texto', match: /Revisando/ }] : []),
+      ...(translateTo && claude ? [{ name: 'Traducir', match: /Traduciendo/ }] : [])
+    ]
+  }
+
   const start = async () => {
     if (!video) return
     if (!(await replaceExisting())) return
     const result = await run((label) => {
-      label(video.name, video.thumbnail)
+      label(video.name, video.thumbnail, steps())
       return window.api.process(video, options())
     })
     if (!result) return
@@ -156,7 +171,7 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
       const notes: string[] = []
       let done = 0
       for (const [i, next] of pending.entries()) {
-        label(`Video ${i + 1} de ${pending.length}: ${next.name}`, next.thumbnail)
+        label(`Video ${i + 1} de ${pending.length}: ${next.name}`, next.thumbnail, steps())
         try {
           const result = await window.api.process(next, chosen)
           await adapt(result)

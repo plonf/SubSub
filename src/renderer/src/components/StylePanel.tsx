@@ -6,8 +6,11 @@ import { myStyles, saveMyStyles } from '../prefs'
 import { PROFILES, type Profile } from '../profiles'
 import { StyleSample } from './StyleSample'
 import { Tabs } from '../ui'
+import { Splitter } from '../panels'
 
 interface Props {
+  /** Se arrastró el borde del panel. */
+  onResize: (width?: number) => void
   style: SubtitleStyle
   display: Display
   keywords: string
@@ -102,6 +105,7 @@ export const StylePanel = memo(function StylePanel(props: Props) {
 
   return (
     <aside className="style-panel">
+      <Splitter side="style" onResize={props.onResize} />
       <Tabs label="Apariencia" tabs={TABS} value={tab} onChange={setTab} />
       <div className="tab-body" role="tabpanel">
         {longLines > 0 && (
