@@ -1,4 +1,4 @@
-import { Check, Play } from 'lucide-react'
+import { ArrowRightFromLine, ArrowRightToLine, Check, Combine, Ellipsis, Play, Smile, SquareSplitHorizontal, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { shownText } from '../../../shared/checks'
 import { learnable } from '../../../shared/replace'
@@ -8,6 +8,7 @@ import { EMOJIS } from '../../../shared/emoji'
 import type { Correction, Cue, Display, Speaker } from '../../../shared/types'
 import { bare } from '../../../shared/timing'
 import { formatTime, parseTime } from '../time'
+import { MenuButton, type MenuItem } from '../ui'
 
 interface Props {
   cues: Cue[]
@@ -80,6 +81,8 @@ export function CueList(props: Props) {
   const cursor = useRef<number | null>(null)
   /** Texto que había al empezar a escribir, para aprender de la corrección. */
   const before = useRef('')
+  /** Línea cuyo menú de más acciones está abierto. */
+  const [menu, setMenu] = useState<string | null>(null)
   /** Al avanzar con Enter, la línea siguiente queda lista para escribir. */
   const advancing = useRef(false)
 
@@ -88,6 +91,14 @@ export function CueList(props: Props) {
     cursor.current = null
     list.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [selected])
+
+  const actions = (cue: Cue, i: number): MenuItem[] => [
+    ...(i < cues.length - 1 ? [{ label: 'Unir con la siguiente', icon: <Combine />, onSelect: () => props.onMerge(cue) }] : []),
+    ...(!props.emojis && cue.emoji === undefined
+      ? [{ label: 'Poner un emoji', icon: <Smile />, onSelect: () => props.onChange({ ...cue, emoji: EMOJIS[0].code }) }]
+      : []),
+    { label: 'Eliminar la línea', icon: <Trash2 />, onSelect: () => props.onDelete(cue), separator: true }
+  ]
 
   return (
     <ol className="cues" ref={list}>
@@ -100,6 +111,13 @@ export function CueList(props: Props) {
             data-selected={open}
             className={`${open ? 'selected' : ''} ${active === cue.id ? 'active' : ''} ${found.length ? 'doubt' : ''}`}
             onClick={() => !open && props.onSelect(cue)}
+            onContextMenu={(e) => {
+              // En los campos de texto queda el menú de copiar y pegar.
+              if ((e.target as HTMLElement).matches('textarea, input')) return
+              e.preventDefault()
+              if (!open) props.onSelect(cue)
+              setMenu(cue.id)
+            }}
           >
             <div className="meta">
               <span>{i + 1}</span>
@@ -201,64 +219,92 @@ export function CueList(props: Props) {
                   <button onClick={() => props.onListen(cue)} title="Reproduce solo esta línea">
                     <Play /> Oír
                   </button>
-                  <button onClick={() => props.onStart(cue)} title="Empieza en el punto actual del video">
-                    Inicio aquí
-                  </button>
-                  <button onClick={() => props.onEnd(cue)} title="Termina en el punto actual del video">
-                    Fin aquí
-                  </button>
-                  <button onClick={() => props.onSplit(cue, cursor.current)} title="Divide donde está el cursor del texto">
-                    Dividir
-                  </button>
-                  {i < cues.length - 1 && <button onClick={() => props.onMerge(cue)}>Unir con la siguiente</button>}
-                  <button onClick={() => props.onDelete(cue)}>Eliminar</button>
-                  <select
-                    aria-label="Emoji"
-                    title="Emoji de esta línea"
-                    value={cue.emoji === undefined ? 'auto' : cue.emoji || 'none'}
-                    onChange={(e) =>
-                      props.onChange({ ...cue, emoji: e.target.value === 'auto' ? undefined : e.target.value === 'none' ? '' : e.target.value })
-                    }
+                  <button
+                    className="icon"
+                    onClick={() => props.onStart(cue)}
+                    aria-label="Inicio aquí"
+                    title="Inicio aquí: empieza en el punto actual del video (I)"
                   >
-                    <option value="auto">{props.emojis ? 'Emoji automático' : 'Sin emoji'}</option>
-                    {props.emojis && <option value="none">Sin emoji aquí</option>}
-                    {EMOJIS.map((item) => (
-                      <option key={item.code} value={item.code}>
-                        {item.char}
-                      </option>
-                    ))}
-                  </select>
-                  {props.sides && (
-                    <select
-                      aria-label="Encuadre"
-                      title="Qué parte del video se ve mientras dura esta línea"
-                      value={cue.focus === undefined ? '' : (Object.entries(props.sides).find(([, x]) => x === cue.focus)?.[0] ?? 'center')}
-                      onChange={(e) =>
-                        props.onChange({ ...cue, focus: e.target.value ? props.sides![e.target.value as 'left' | 'center' | 'right'] : undefined })
-                      }
-                    >
-                      <option value="">Encuadre automático</option>
-                      <option value="left">Encuadre: izquierda</option>
-                      <option value="center">Encuadre: centro</option>
-                      <option value="right">Encuadre: derecha</option>
-                    </select>
-                  )}
-                  {props.speakers && (
-                    <select
-                      aria-label="Persona"
-                      title="Quién dice esta línea"
-                      value={cue.speaker ?? ''}
-                      onChange={(e) => props.onChange({ ...cue, speaker: e.target.value ? Number(e.target.value) : undefined })}
-                    >
-                      <option value="">Sin persona</option>
-                      {props.speakers.map((s, i) => (
-                        <option key={i} value={i}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+                    <ArrowRightFromLine />
+                  </button>
+                  <button
+                    className="icon"
+                    onClick={() => props.onEnd(cue)}
+                    aria-label="Fin aquí"
+                    title="Fin aquí: termina en el punto actual del video (O)"
+                  >
+                    <ArrowRightToLine />
+                  </button>
+                  <button
+                    className="icon"
+                    onClick={() => props.onSplit(cue, cursor.current)}
+                    aria-label="Dividir"
+                    title="Dividir donde está el cursor del texto"
+                  >
+                    <SquareSplitHorizontal />
+                  </button>
+                  <span className="grow" />
+                  <MenuButton
+                    compact
+                    label="Más acciones"
+                    icon={<Ellipsis />}
+                    open={menu === cue.id}
+                    onOpenChange={(on) => setMenu(on ? cue.id : null)}
+                    items={actions(cue, i)}
+                  />
                 </div>
+                {(props.emojis || cue.emoji !== undefined || props.sides || props.speakers) && (
+                  <div className="extras">
+                    {(props.emojis || cue.emoji !== undefined) && (
+                      <select
+                        aria-label="Emoji"
+                        title="Emoji de esta línea"
+                        value={cue.emoji === undefined ? 'auto' : cue.emoji || 'none'}
+                        onChange={(e) =>
+                          props.onChange({ ...cue, emoji: e.target.value === 'auto' ? undefined : e.target.value === 'none' ? '' : e.target.value })
+                        }
+                      >
+                        <option value="auto">{props.emojis ? 'Emoji automático' : 'Sin emoji'}</option>
+                        {props.emojis && <option value="none">Sin emoji aquí</option>}
+                        {EMOJIS.map((item) => (
+                          <option key={item.code} value={item.code}>
+                            {item.char}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {props.sides && (
+                      <select
+                        aria-label="Encuadre"
+                        title="Qué parte del video se ve mientras dura esta línea"
+                        value={cue.focus === undefined ? '' : (Object.entries(props.sides).find(([, x]) => x === cue.focus)?.[0] ?? 'center')}
+                        onChange={(e) =>
+                          props.onChange({ ...cue, focus: e.target.value ? props.sides![e.target.value as 'left' | 'center' | 'right'] : undefined })
+                        }
+                      >
+                        <option value="">Encuadre automático</option>
+                        <option value="left">Encuadre: izquierda</option>
+                        <option value="center">Encuadre: centro</option>
+                        <option value="right">Encuadre: derecha</option>
+                      </select>
+                    )}
+                    {props.speakers && (
+                      <select
+                        aria-label="Persona"
+                        title="Quién dice esta línea"
+                        value={cue.speaker ?? ''}
+                        onChange={(e) => props.onChange({ ...cue, speaker: e.target.value ? Number(e.target.value) : undefined })}
+                      >
+                        <option value="">Sin persona</option>
+                        {props.speakers.map((s, i) => (
+                          <option key={i} value={i}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                )}
               </>
             ) : (
               <p>

@@ -219,6 +219,8 @@ export interface OpenedVideo {
   media: MediaInfo
   /** Si este video ya se había subtitulado antes. */
   existingProjectId: string | null
+  /** Un cuadro del video, como data URL. */
+  thumbnail?: string
 }
 
 export interface ProjectSummary {

@@ -3,6 +3,7 @@ import {
   CircleHelp,
   Clapperboard,
   Download,
+  Ellipsis,
   FileText,
   Image,
   Languages,
@@ -415,57 +416,51 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           <Redo2 />
         </button>
         <span className="grow" />
-        <label className="inline">
-          Mostrar
-          <select value={project.display} onChange={(e) => setDisplay(e.target.value as Display)}>
-            <option value="original">Original</option>
-            <option value="translation" disabled={!project.translationLanguage}>
-              Traducción
-            </option>
-            <option value="bilingual" disabled={!project.translationLanguage}>
-              Bilingüe
-            </option>
-          </select>
-        </label>
-        <MenuButton
-          label="Traducir"
-          icon={<Languages />}
-          items={(['en', 'es'] as const).map((to) => ({
-            label: to === 'en' ? 'Al inglés…' : 'Al español…',
-            onSelect: () => (settings.hasAnthropicKey ? void translate(to) : onSettings())
-          }))}
-        />
         <MenuButton
           label="Herramientas"
           icon={<Wrench />}
-          items={(
-            [
-              ['replace', 'Buscar y reemplazar', <Search />, `${MOD}F`],
-              ['cuts', 'Recortar silencios y muletillas', <Scissors />],
-              ['script', 'Aplicar un guion', <FileText />],
-              ['clips', 'Sacar clips', <Clapperboard />],
-              ['publish', 'Textos para publicar', <Megaphone />],
-              ['vertical', 'Vertical automático', <Smartphone />],
-              ['speakers', 'Color por persona', <Users />],
-              ['logo', 'Logo del canal', <Stamp />],
-              ['cover', 'Portada con título', <Image />]
-            ] as const
-          ).map(([name, label, icon, hint]) => ({
-            label,
-            icon,
-            hint,
-            onSelect: () => {
-              video.current?.pause()
-              setTool(name)
-            }
-          }))}
+          items={[
+            ...(['en', 'es'] as const).map((to) => ({
+              label: to === 'en' ? 'Traducir al inglés…' : 'Traducir al español…',
+              icon: <Languages />,
+              hint: '',
+              separator: false,
+              onSelect: () => (settings.hasAnthropicKey ? void translate(to) : onSettings())
+            })),
+            ...(
+              [
+                ['replace', 'Buscar y reemplazar', <Search />, `${MOD}F`, true],
+                ['cuts', 'Recortar silencios y muletillas', <Scissors />],
+                ['script', 'Aplicar un guion', <FileText />],
+                ['vertical', 'Vertical automático', <Smartphone />, '', true],
+                ['speakers', 'Color por persona', <Users />],
+                ['logo', 'Logo del canal', <Stamp />],
+                ['clips', 'Sacar clips', <Clapperboard />, '', true],
+                ['cover', 'Portada con título', <Image />],
+                ['publish', 'Textos para publicar', <Megaphone />]
+              ] as const
+            ).map(([name, label, icon, hint, separator]) => ({
+              label,
+              icon,
+              hint,
+              separator,
+              onSelect: () => {
+                video.current?.pause()
+                setTool(name)
+              }
+            }))
+          ]}
         />
-        <button className="icon ghost" onClick={onHelp} aria-label="Ayuda" title="Ayuda">
-          <CircleHelp />
-        </button>
-        <button className="icon ghost" onClick={onSettings} aria-label="Ajustes" title="Ajustes">
-          <Settings />
-        </button>
+        <MenuButton
+          compact
+          label="Ajustes y ayuda"
+          icon={<Ellipsis />}
+          className="app-menu"
+          items={[
+            { label: 'Ajustes…', icon: <Settings />, hint: `${MOD},`, onSelect: onSettings },
+            { label: 'Ayuda', icon: <CircleHelp />, onSelect: onHelp }
+          ]}
+        />
         {quick && (
           <button
             className="icon"
@@ -507,7 +502,19 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           ) : (
             <span className="ok">Nada pendiente de revisar</span>
           )}
-          <button onClick={addCue} disabled={!!active} title="Agrega una línea en el punto actual del video">
+          <span className="grow" />
+          {project.translationLanguage && (
+            <select aria-label="Mostrar" title="Qué texto se muestra" value={project.display} onChange={(e) => setDisplay(e.target.value as Display)}>
+              <option value="original">Original</option>
+              <option value="translation">Traducción</option>
+              <option value="bilingual">Bilingüe</option>
+            </select>
+          )}
+          <button
+            onClick={addCue}
+            disabled={!!active}
+            title={active ? 'Ya hay una línea en este momento del video' : 'Agrega una línea en el punto actual del video'}
+          >
             <Plus />
             Línea
           </button>

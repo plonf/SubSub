@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { Captions, Clapperboard, FolderOpen } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { rememberExport, type ExportChoice } from '../prefs'
 import type { Display, ExportKind, Project, Resolution, Span } from '../../../shared/types'
 import type { Run } from '../App'
@@ -47,6 +48,7 @@ export function ExportDialog({ project, cuts, pending, run, initial, onReview, o
   const [cut, setCut] = useState(initial?.cut ?? true)
   const [saved, setSaved] = useState('')
   const files = kinds.length * versions.length
+  const [more, setMore] = useState(() => (initial?.kinds ?? []).some((k) => k !== 'video' && k !== 'srt'))
 
   const save = async () => {
     const path = await run(() => window.api.export({ kinds, versions, resolution, cut: cut && cuts.length > 0, project }))
@@ -55,86 +57,107 @@ export function ExportDialog({ project, cuts, pending, run, initial, onReview, o
     setSaved(path)
   }
 
+  const check = (k: (typeof KINDS)[number]) => (
+    <input type="checkbox" checked={kinds.includes(k.value)} onChange={() => setKinds(toggle(kinds, k.value))} />
+  )
+  const card = (value: ExportKind, icon: ReactNode, name: string) => {
+    const kind = KINDS.find((k) => k.value === value)!
+    return (
+      <label className="card">
+        {check(kind)}
+        {icon}
+        <strong>{name}</strong>
+        <small>{kind.help}</small>
+      </label>
+    )
+  }
+
   return (
     <Dialog title="Exportar" onClose={onClose}>
-        {saved ? (
-          <>
-            <div className="done" role="status">
-              <Success />
-              <p className="ok">{files > 1 ? `¡Listo! Se guardaron ${files} archivos.` : '¡Listo! Se guardó el archivo.'}</p>
-              <button className="link" onClick={() => void window.api.showInFolder(saved)}>
+      {saved ? (
+        <>
+          <div className="done" role="status">
+            <Success />
+            <p className="ok">{files > 1 ? `¡Listo! Se guardaron ${files} archivos.` : '¡Listo! Se guardó el archivo.'}</p>
+            <button className="link" onClick={() => setSaved('')}>
+              Exportar otra cosa
+            </button>
+          </div>
+          <Actions
+            main={
+              <button className="primary" autoFocus onClick={() => void window.api.showInFolder(saved)}>
+                <FolderOpen />
                 Mostrar en la carpeta
               </button>
+            }
+            cancel={<button onClick={onClose}>Cerrar</button>}
+          />
+        </>
+      ) : (
+        <>
+          {pending > 0 && (
+            <div className="notice">
+              <span className="grow">
+                Quedan {plural(pending, 'línea', 'líneas')} por revisar. Puedes exportar igualmente.
+              </span>
+              <button onClick={onReview}>Revisar ahora</button>
             </div>
-            <Actions
-              main={
-                <button className="primary" autoFocus onClick={onClose}>
-                  Cerrar
-                </button>
-              }
-              cancel={<button onClick={() => setSaved('')}>Exportar otra cosa</button>}
-            />
-          </>
-        ) : (
-          <>
-            {pending > 0 && (
-              <p className="warning">
-                Quedan {plural(pending, 'línea', 'líneas')} por revisar. Puedes exportar igualmente, o{' '}
-                <button className="link" onClick={onReview}>
-                  revisarlas ahora
-                </button>
-                .
-              </p>
-            )}
-            <fieldset>
-              <legend>Qué exportar (puedes marcar varios)</legend>
-              {KINDS.map((k) => (
+          )}
+          <div className="cards">
+            {card('video', <Clapperboard />, 'Video con subtítulos')}
+            {card('srt', <Captions />, 'Archivo SRT')}
+          </div>
+          <details className="more" open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
+            <summary>Otros formatos</summary>
+            <div className="choices">
+              {KINDS.filter((k) => k.value !== 'video' && k.value !== 'srt').map((k) => (
                 <label key={k.value}>
-                  <input type="checkbox" checked={kinds.includes(k.value)} onChange={() => setKinds(toggle(kinds, k.value))} />
+                  {check(k)}
                   <span>
                     {k.name}
                     <small>{k.help}</small>
                   </span>
                 </label>
               ))}
+            </div>
+          </details>
+          {project.translationLanguage && (
+            <fieldset className="inline-options">
+              <legend>En qué versiones</legend>
+              {VERSIONS.map(([value, name]) => (
+                <label key={value}>
+                  <input type="checkbox" checked={versions.includes(value)} onChange={() => setVersions(toggle(versions, value))} />
+                  <span>{name}</span>
+                </label>
+              ))}
             </fieldset>
-            {project.translationLanguage && (
-              <fieldset className="inline-options">
-                <legend>En qué versiones</legend>
-                {VERSIONS.map(([value, name]) => (
-                  <label key={value}>
-                    <input type="checkbox" checked={versions.includes(value)} onChange={() => setVersions(toggle(versions, value))} />
-                    <span>{name}</span>
-                  </label>
-                ))}
-              </fieldset>
-            )}
-            {kinds.includes('video') && (
-              <label className="column">
-                Resolución
-                <select value={resolution} onChange={(e) => setResolution(e.target.value as Resolution)}>
-                  <option value="original">Original</option>
-                  <option value="1080">Hasta 1080p</option>
-                  <option value="720">Hasta 720p</option>
-                </select>
-              </label>
-            )}
-            {cuts.length > 0 && (
-              <label className="inline">
-                <input type="checkbox" checked={cut} onChange={(e) => setCut(e.target.checked)} />
-                Aplicar {plural(cuts.length, 'recorte', 'recortes')}
-              </label>
-            )}
-            <Actions
-              main={
-                <button className="primary" disabled={!files} onClick={() => void save()}>
-                  {files > 1 ? `Elegir carpeta (${files} archivos)…` : 'Guardar como…'}
-                </button>
-              }
-              cancel={<button onClick={onClose}>Cancelar</button>}
-            />
-          </>
-        )}
+          )}
+          {kinds.includes('video') && (
+            <label className="column">
+              Resolución
+              <select value={resolution} onChange={(e) => setResolution(e.target.value as Resolution)}>
+                <option value="original">Original</option>
+                <option value="1080">Hasta 1080p</option>
+                <option value="720">Hasta 720p</option>
+              </select>
+            </label>
+          )}
+          {cuts.length > 0 && (
+            <label className="inline">
+              <input type="checkbox" checked={cut} onChange={(e) => setCut(e.target.checked)} />
+              Aplicar {plural(cuts.length, 'recorte', 'recortes')}
+            </label>
+          )}
+          <Actions
+            main={
+              <button className="primary" disabled={!files} onClick={() => void save()}>
+                {files > 1 ? `Elegir carpeta (${files} archivos)…` : 'Guardar como…'}
+              </button>
+            }
+            cancel={<button onClick={onClose}>Cancelar</button>}
+          />
+        </>
+      )}
     </Dialog>
   )
 }

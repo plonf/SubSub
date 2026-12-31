@@ -148,7 +148,7 @@ export async function playable(
 
 /** Un cuadro del comienzo, para la lista de recientes. */
 export async function thumbnail(video: string, out: string, duration: number): Promise<void> {
-  await run('ffmpeg', ['-v', 'error', '-y', '-ss', String(Math.min(1, duration / 2)), '-i', video, '-frames:v', '1', '-vf', 'scale=-2:96', '-q:v', '5', out])
+  await run('ffmpeg', ['-v', 'error', '-y', '-ss', String(Math.min(1, duration / 2)), '-i', video, '-frames:v', '1', '-vf', 'scale=-2:270', '-q:v', '5', out])
 }
 
 /** Suma de condiciones agrupada en árbol, para que FFmpeg no se ahogue con cientos de recortes. */

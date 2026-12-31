@@ -1,4 +1,4 @@
-import { CircleHelp, Film, Settings, Trash2, Upload } from 'lucide-react'
+import { Check, CircleHelp, Ellipsis, Film, FolderInput, Settings, Trash2, Upload } from 'lucide-react'
 import { useEffect, useState, type DragEvent } from 'react'
 import type {
   Destination,
@@ -16,7 +16,8 @@ import logo from '../assets/logo.png'
 import { allStyles, corrections, defaultLogo } from '../prefs'
 import { applyProfile, PROFILES, profileOf, profileStyle } from '../profiles'
 import { formatDate, formatTime } from '../time'
-import { ask, plural } from '../ui'
+import { ask, MenuButton, plural } from '../ui'
+import { StyleSample } from './StyleSample'
 
 interface Props {
   settings: PublicSettings
@@ -58,6 +59,9 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
   const [destination, setDestination] = useState<Destination | ''>(() => (localStorage.getItem('destination') as Destination | null) ?? '')
   const profile = profileOf(destination || undefined)
   const [glossary, setGlossary] = useState(() => localStorage.getItem('glossary') ?? '')
+  const [more, setMore] = useState(() => localStorage.getItem('moreOptions') === '1')
+  /** Proyecto cuyo menú está abierto. */
+  const [menu, setMenu] = useState<string | null>(null)
 
   useEffect(() => {
     void window.api.listProjects().then(setProjects)
@@ -170,9 +174,22 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
     await open(result.project.id, result.warnings)
   }
 
+  const length = (seconds: number) => formatTime(seconds).replace(/\.\d+$/, '')
+
+  /** Lo que se hará con las opciones plegadas, para que nada de pago quede escondido. */
+  const summary = [
+    engine === 'local' ? 'En tu computadora' : 'ElevenLabs (de pago)',
+    review && settings.hasAnthropicKey ? 'corrige Claude (de pago)' : '',
+    translateTo && settings.hasAnthropicKey ? `traduce al ${translateTo === 'en' ? 'inglés' : 'español'} (de pago)` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  const size = downloadSize(language, settings.readyLanguages)
+
   return (
     <main
-      className="home"
+      className={`home ${dragging ? 'dragging' : ''}`}
       onDragOver={(e) => {
         e.preventDefault()
         setDragging(true)
@@ -180,9 +197,9 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDragging(false)}
       onDrop={drop}
     >
-      <header>
+      <header className="titlebar">
         <h1>
-          <img src={logo} alt="" width={32} height={32} />
+          <img src={logo} alt="" width={20} height={20} />
           SubSub
         </h1>
         <span className="grow" />
@@ -196,172 +213,217 @@ export function Home({ settings, run, open, onSettings, onHelp, notify, incoming
         </button>
       </header>
 
-      {!video ? (
-        <>
-          <button className={`dropzone ${dragging ? 'dragging' : ''}`} onClick={() => void choose(() => window.api.chooseVideos())}>
-            <Upload className="big" />
-            <strong>Arrastra un video aquí</strong>
-            <span>o haz clic para elegirlo. Puedes elegir varios.</span>
-          </button>
-          {projects.length > 0 && (
-            <section className="recent">
-              <h2>Recientes</h2>
-              {projects.map((p) => (
-                <div key={p.id}>
-                  <button className="open" onClick={() => void open(p.id)} title={p.videoPath}>
-                    {p.thumbnail ? <img src={p.thumbnail} alt="" /> : <span className="no-thumb">
-                      <Film />
-                    </span>}
-                    <span className="info">
-                      <span>{p.name}</span>
+      <div className="home-body">
+        {!video ? (
+          <>
+            <button className={`dropzone ${projects.length ? 'small' : ''}`} onClick={() => void choose(() => window.api.chooseVideos())}>
+              <Upload className="big" />
+              <strong>Arrastra un video aquí</strong>
+              <span>o haz clic para elegirlo. Puedes elegir varios.</span>
+            </button>
+            {projects.length > 0 && (
+              <section className="recent">
+                <h2>Recientes</h2>
+                <ul>
+                  {projects.map((p) => (
+                    <li
+                      key={p.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setMenu(p.id)
+                      }}
+                    >
+                      <button className="open" onClick={() => void open(p.id)} title={p.videoPath}>
+                        <span className="thumb">
+                          {p.thumbnail ? <img src={p.thumbnail} alt="" /> : <Film />}
+                        </span>
+                        <span className="name">{p.name}</span>
+                        <small>
+                          {formatDate(p.updatedAt)} · {length(p.duration)} · {plural(p.lines, 'línea', 'líneas')}
+                        </small>
+                        <small className={p.pending || p.missing ? 'warning' : 'ok'}>
+                          {p.missing ? (
+                            'El video se movió'
+                          ) : p.pending ? (
+                            `${p.pending} por revisar`
+                          ) : (
+                            <>
+                              <Check /> Revisado
+                            </>
+                          )}
+                        </small>
+                      </button>
+                      <MenuButton
+                        compact
+                        label={`Más acciones de ${p.name}`}
+                        icon={<Ellipsis />}
+                        open={menu === p.id}
+                        onOpenChange={(on) => setMenu(on ? p.id : null)}
+                        items={[
+                          { label: 'Abrir', icon: <FolderInput />, onSelect: () => void open(p.id) },
+                          { label: 'Eliminar sus subtítulos…', icon: <Trash2 />, onSelect: () => void remove(p), separator: true }
+                        ]}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
+        ) : (
+          <section className="setup">
+            {queued ? (
+              <div>
+                <h2>{videos.length} videos</h2>
+                <ul className="queue">
+                  {videos.map((v) => (
+                    <li key={v.videoPath}>
+                      {v.name}
                       <small>
-                        {formatTime(p.duration).replace(/\.\d+$/, '')} · {plural(p.lines, 'línea', 'líneas')}
-                        {p.pending > 0 && <em> · {p.pending} por revisar</em>}
-                        {p.missing && <em> · el video se movió</em>}
+                        {length(v.media.duration)}
+                        {v.existingProjectId && ' · ya tiene subtítulos: se omite'}
+                        {!v.media.audioCodec && ' · no tiene audio: se omite'}
                       </small>
-                    </span>
-                    <time>{formatDate(p.updatedAt)}</time>
-                  </button>
-                  <button className="icon ghost" aria-label={`Eliminar ${p.name}`} title="Eliminar sus subtítulos" onClick={() => void remove(p)}>
-                    <Trash2 />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <div className="chosen">
+                <span className="thumb">{video.thumbnail ? <img src={video.thumbnail} alt="" /> : <Film />}</span>
+                <div>
+                  <h2>{video.name}</h2>
+                  <p className="muted">
+                    {length(video.media.duration)} · {video.media.width}×{video.media.height}
+                  </p>
+                  <button onClick={() => void importFile()} title="Si ya tienes los subtítulos en un SRT o VTT">
+                    <FolderInput />
+                    Importar subtítulos…
                   </button>
                 </div>
-              ))}
-            </section>
-          )}
-        </>
-      ) : (
-        <section className="setup">
-          {queued ? (
-            <>
-              <h2>{videos.length} videos</h2>
-              <ul className="queue">
-                {videos.map((v) => (
-                  <li key={v.videoPath}>
-                    {v.name}
-                    <small>
-                      {formatTime(v.media.duration)}
-                      {v.existingProjectId && ' · ya tiene subtítulos: se omite'}
-                      {!v.media.audioCodec && ' · no tiene audio: se omite'}
-                    </small>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <>
-              <h2>{video.name}</h2>
-              <p className="muted">
-                {formatTime(video.media.duration)} · {video.media.width}×{video.media.height}
-              </p>
-            </>
-          )}
-
-          <fieldset>
-            <legend>Idioma que se habla en el video</legend>
-            {LANGUAGES.map((l) => (
-              <label key={l.value}>
-                <input type="radio" name="language" checked={language === l.value} onChange={() => setLanguage(l.value)} />
-                <span>
-                  {l.name}
-                  <small>{l.help}</small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-
-          <fieldset>
-            <legend>Transcripción</legend>
-            <label>
-              <input type="radio" checked={engine === 'local'} onChange={() => setEngine('local')} />
-              <span>
-                En mi computadora
-                <small>
-                  Gratis y privado.
-                  {downloadSize(language, settings.readyLanguages) &&
-                    ` La primera vez descarga el modelo de voz (unos ${downloadSize(language, settings.readyLanguages)}).`}
-                </small>
-              </span>
-            </label>
-            <label>
-              <input type="radio" checked={engine === 'elevenlabs'} disabled={!settings.hasElevenLabsKey} onChange={() => setEngine('elevenlabs')} />
-              <span>
-                ElevenLabs
-                <small>
-                  {settings.hasElevenLabsKey ? 'De pago. Envía el audio al servicio.' : 'Requiere una clave en Ajustes.'}
-                </small>
-              </span>
-            </label>
-          </fieldset>
-
-          <fieldset>
-            <legend>Con Claude (de pago, envía el texto)</legend>
-            {!settings.hasAnthropicKey && <p className="muted">Agrega tu clave de Anthropic en Ajustes para corregir y traducir.</p>}
-            <label>
-              <input type="checkbox" checked={review} disabled={!settings.hasAnthropicKey} onChange={(e) => setReview(e.target.checked)} />
-              <span>Corregir ortografía, puntuación y errores de reconocimiento</span>
-            </label>
-            <label className="row">
-              <span>Traducir</span>
-              <select value={translateTo} disabled={!settings.hasAnthropicKey} onChange={(e) => setTranslateTo(e.target.value as Language | '')}>
-                <option value="">No traducir</option>
-                <option value="en">Al inglés</option>
-                <option value="es">Al español</option>
-              </select>
-            </label>
-          </fieldset>
-
-          <div className="words-per-line">
-            <span>Para dónde es</span>
-            <div>
-              {[...PROFILES, { id: '' as const, name: 'Personalizado' }].map((p) => (
-                <button key={p.id} aria-pressed={destination === p.id} onClick={() => setDestination(p.id)}>
-                  {p.name}
-                </button>
-              ))}
-            </div>
-            <small>{profile ? profile.help : 'Eliges el estilo tú.'}</small>
-          </div>
-
-          {!profile && (
-            <label className="column">
-              Estilo inicial
-              <select value={style} onChange={(e) => setStyle(e.target.value)}>
-                {styles.map((p) => (
-                  <option key={p.name}>{p.name}</option>
-                ))}
-              </select>
-              <small>Define también el largo de las líneas. Puedes cambiar el estilo después.</small>
-            </label>
-          )}
-
-          <label className="column">
-            Nombres y términos especiales (opcional)
-            <textarea rows={2} value={glossary} onChange={(e) => setGlossary(e.target.value)} placeholder="Marcas, apellidos, tecnicismos…" />
-            <small>Claude y ElevenLabs los usan para escribirlos bien. En tu computadora solo evita que se cambien.</small>
-          </label>
-
-          <div className="actions">
-            <button onClick={() => setVideos([])}>Volver</button>
-            {!queued && video.existingProjectId && <button onClick={() => void open(video.existingProjectId!)}>Abrir los anteriores</button>}
-            {queued ? (
-              <button className="primary" onClick={() => void startQueue()} disabled={videos.every((v) => v.existingProjectId || !v.media.audioCodec)}>
-                Subtitular todos
-              </button>
-            ) : (
-              <button className="primary" onClick={() => void start()} disabled={!video.media.audioCodec}>
-                Subtitular
-              </button>
+              </div>
             )}
-          </div>
-          {!queued && (
-            <button className="link" onClick={() => void importFile()}>
-              Ya tengo los subtítulos: importar un SRT o VTT
-            </button>
-          )}
-          {!queued && !video.media.audioCodec && <p className="muted">Este video no tiene audio.</p>}
-        </section>
-      )}
+
+            <div className="field">
+              <span id="language">Idioma que se habla</span>
+              <div className="segmented" role="radiogroup" aria-labelledby="language">
+                {LANGUAGES.map((l) => (
+                  <label key={l.value}>
+                    <input type="radio" name="language" checked={language === l.value} onChange={() => setLanguage(l.value)} />
+                    <span>{l.name}</span>
+                  </label>
+                ))}
+              </div>
+              <small>
+                {LANGUAGES.find((l) => l.value === language)!.help}
+                {engine === 'local' && size && ` La primera vez descarga el modelo de voz (unos ${size}).`}
+              </small>
+            </div>
+
+            <div className="words-per-line">
+              <span>Para dónde es</span>
+              <div>
+                {[...PROFILES, { id: '' as const, name: 'Personalizado' }].map((p) => (
+                  <button key={p.id} aria-pressed={destination === p.id} onClick={() => setDestination(p.id)}>
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+              <small>{profile ? profile.help : 'Eliges el estilo tú. También define el largo de las líneas.'}</small>
+            </div>
+
+            {!profile && (
+              <div className="field">
+                <span>Estilo</span>
+                <div className="presets four">
+                  {styles.map((p) => (
+                    <button key={p.name} aria-pressed={style === p.name} onClick={() => setStyle(p.name)}>
+                      <span className="sample-box">
+                        <StyleSample style={p.style} />
+                      </span>
+                      <small>
+                        {style === p.name && <Check />}
+                        {p.name}
+                      </small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <details
+              className="more"
+              open={more}
+              onToggle={(e) => {
+                setMore(e.currentTarget.open)
+                localStorage.setItem('moreOptions', e.currentTarget.open ? '1' : '')
+              }}
+            >
+              <summary>
+                Más opciones <small>{summary}</small>
+              </summary>
+              <div className="choices">
+                <fieldset>
+                  <legend>Transcripción</legend>
+                  <label>
+                    <input type="radio" checked={engine === 'local'} onChange={() => setEngine('local')} />
+                    <span>
+                      En mi computadora
+                      <small>Gratis y privado.</small>
+                    </span>
+                  </label>
+                  <label>
+                    <input type="radio" checked={engine === 'elevenlabs'} disabled={!settings.hasElevenLabsKey} onChange={() => setEngine('elevenlabs')} />
+                    <span>
+                      ElevenLabs
+                      <small>{settings.hasElevenLabsKey ? 'De pago. Envía el audio al servicio.' : 'Requiere una clave en Ajustes.'}</small>
+                    </span>
+                  </label>
+                </fieldset>
+
+                <fieldset>
+                  <legend>Con Claude (de pago, envía el texto)</legend>
+                  {!settings.hasAnthropicKey && <p className="muted">Agrega tu clave de Anthropic en Ajustes para corregir y traducir.</p>}
+                  <label>
+                    <input type="checkbox" checked={review} disabled={!settings.hasAnthropicKey} onChange={(e) => setReview(e.target.checked)} />
+                    <span>Corregir ortografía, puntuación y errores de reconocimiento</span>
+                  </label>
+                  <label className="row">
+                    <span>Traducir</span>
+                    <select value={translateTo} disabled={!settings.hasAnthropicKey} onChange={(e) => setTranslateTo(e.target.value as Language | '')}>
+                      <option value="">No traducir</option>
+                      <option value="en">Al inglés</option>
+                      <option value="es">Al español</option>
+                    </select>
+                  </label>
+                </fieldset>
+
+                <label className="column">
+                  Nombres y términos especiales
+                  <textarea rows={2} value={glossary} onChange={(e) => setGlossary(e.target.value)} placeholder="Marcas, apellidos, tecnicismos…" />
+                  <small>Claude y ElevenLabs los usan para escribirlos bien. En tu computadora solo evita que se cambien.</small>
+                </label>
+              </div>
+            </details>
+
+            {!queued && !video.media.audioCodec && <p className="warning">Este video no tiene audio.</p>}
+            <div className="actions bottom">
+              <button onClick={() => setVideos([])}>Volver</button>
+              <span className="grow" />
+              {!queued && video.existingProjectId && <button onClick={() => void open(video.existingProjectId!)}>Abrir los anteriores</button>}
+              {queued ? (
+                <button className="primary" autoFocus onClick={() => void startQueue()} disabled={videos.every((v) => v.existingProjectId || !v.media.audioCodec)}>
+                  Subtitular todos
+                </button>
+              ) : (
+                <button className="primary" autoFocus onClick={() => void start()} disabled={!video.media.audioCodec}>
+                  Subtitular
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
     </main>
   )
 }

@@ -1,6 +1,6 @@
 // Piezas comunes de la interfaz: ventanas, botones de diálogo, confirmaciones y menús.
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 export const MAC = navigator.userAgent.includes('Mac OS')
 /** Tecla de los atajos, como se escribe en cada sistema. */
@@ -116,20 +116,57 @@ export interface MenuItem {
   icon?: ReactNode
   hint?: string
   onSelect: () => void
+  /** Empieza un grupo nuevo. */
+  separator?: boolean
+}
+
+interface MenuProps {
+  label: string
+  icon?: ReactNode
+  items: MenuItem[]
+  /** Solo el icono; el nombre queda como descripción. */
+  compact?: boolean
+  className?: string
+  /** Para abrirlo desde fuera, por ejemplo con el clic derecho. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 /** Botón que despliega acciones. Un desplegable normal cambiaría de valor con solo usar las flechas. */
-export function MenuButton({ label, icon, items }: { label: string; icon?: ReactNode; items: MenuItem[] }) {
-  const [open, setOpen] = useState(false)
+export function MenuButton({ label, icon, items, compact, className = '', open: wanted, onOpenChange }: MenuProps) {
+  const [own, setOwn] = useState(false)
+  const open = wanted ?? own
+  const setOpen = (next: boolean) => {
+    setOwn(next)
+    onOpenChange?.(next)
+  }
   const root = useRef<HTMLDivElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
   const options = () => [...root.current!.querySelectorAll<HTMLButtonElement>('[role=menuitem]')]
+
+  // Se coloca sobre toda la ventana para que las listas con desplazamiento no lo corten.
+  useLayoutEffect(() => {
+    if (!open) return
+    const button = root.current!.querySelector('button')!.getBoundingClientRect()
+    const el = menu.current!
+    const below = button.bottom + 4 + el.offsetHeight < innerHeight - 8
+    el.style.left = `${Math.max(8, Math.min(button.right - el.offsetWidth, innerWidth - el.offsetWidth - 8))}px`
+    el.style.top = `${Math.max(8, below ? button.bottom + 4 : button.top - el.offsetHeight - 4)}px`
+    options()[0]?.focus()
+  }, [open])
 
   useEffect(() => {
     if (!open) return
-    options()[0]?.focus()
-    const outside = (e: PointerEvent) => !root.current!.contains(e.target as Node) && setOpen(false)
+    const outside = (e: Event) => !root.current!.contains(e.target as Node) && setOpen(false)
+    const away = () => setOpen(false)
     window.addEventListener('pointerdown', outside)
-    return () => window.removeEventListener('pointerdown', outside)
+    window.addEventListener('wheel', outside)
+    window.addEventListener('resize', away)
+    return () => {
+      window.removeEventListener('pointerdown', outside)
+      window.removeEventListener('wheel', outside)
+      window.removeEventListener('resize', away)
+    }
   }, [open])
 
   const close = () => {
@@ -151,30 +188,76 @@ export function MenuButton({ label, icon, items }: { label: string; icon?: React
   }
 
   return (
-    <div className="menu-root" ref={root} onKeyDown={keys}>
-      <button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <div className={`menu-root ${className}`} ref={root} onKeyDown={keys}>
+      <button
+        className={compact ? 'icon ghost' : ''}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={compact ? label : undefined}
+        title={compact ? label : undefined}
+        onClick={() => setOpen(!open)}
+      >
         {icon}
-        {label}
-        <ChevronDown />
+        {!compact && (
+          <>
+            {label}
+            <ChevronDown />
+          </>
+        )}
       </button>
       {open && (
-        <div className="menu" role="menu" aria-label={label}>
+        <div className="menu" role="menu" aria-label={label} ref={menu}>
           {items.map((item) => (
-            <button
-              key={item.label}
-              role="menuitem"
-              onClick={() => {
-                close()
-                item.onSelect()
-              }}
-            >
-              {item.icon}
-              <span className="grow">{item.label}</span>
-              {item.hint && <small>{item.hint}</small>}
-            </button>
+            <Fragment key={item.label}>
+              {item.separator && <hr />}
+              <button
+                role="menuitem"
+                onClick={() => {
+                  close()
+                  item.onSelect()
+                }}
+              >
+                {item.icon}
+                <span className="grow">{item.label}</span>
+                {item.hint && <small>{item.hint}</small>}
+              </button>
+            </Fragment>
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+interface TabsProps<T extends string> {
+  label: string
+  tabs: [T, string][]
+  value: T
+  onChange: (value: T) => void
+}
+
+/** Pestañas: se cambian con las flechas, como en el sistema. */
+export function Tabs<T extends string>({ label, tabs, value, onChange }: TabsProps<T>) {
+  return (
+    <div
+      className="tabs"
+      role="tablist"
+      aria-label={label}
+      onKeyDown={(e) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+        if (!step) return
+        e.preventDefault()
+        const at = tabs.findIndex(([key]) => key === value)
+        const next = (at + step + tabs.length) % tabs.length
+        onChange(tabs[next][0])
+        ;(e.currentTarget.children[next] as HTMLElement).focus()
+      }}
+    >
+      {tabs.map(([key, name]) => (
+        <button key={key} role="tab" aria-selected={key === value} tabIndex={key === value ? 0 : -1} onClick={() => onChange(key)}>
+          {name}
+        </button>
+      ))}
     </div>
   )
 }

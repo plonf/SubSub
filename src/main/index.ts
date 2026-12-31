@@ -9,7 +9,7 @@ import { view } from '../shared/reframe'
 import { parseSubtitles, toPlainText, toSrt, toTimedText, toVtt } from '../shared/srt'
 import type { Clip, CoverOptions, ExportRequest, Language, OpenedVideo, Progress, Project, Resolution, SubtitleStyle, TranscribeOptions } from '../shared/types'
 import { findFraming } from './faces'
-import { burn, cover, playable, probe } from './ffmpeg'
+import { burn, cover, playable, probe, thumbnail } from './ffmpeg'
 import { publishTexts, suggestClips, type LlmContext } from './llm'
 import { addThumbnail, findSpeakers, importProject, processVideo, translate } from './pipeline'
 import { logoFile } from './paths'
@@ -77,7 +77,20 @@ async function openVideo(path: string): Promise<OpenedVideo> {
     ({ project }) => (Math.abs(project.media.duration - media.duration) < 0.5 ? id : null),
     () => null
   )
-  return { videoPath: path, name: basename(path), media, existingProjectId: existing }
+  return { videoPath: path, name: basename(path), media, existingProjectId: existing, thumbnail: await frameOf(path, media.duration) }
+}
+
+async function frameOf(path: string, duration: number): Promise<string | undefined> {
+  const folder = await mkdtemp(join(tmpdir(), 'subsub-'))
+  try {
+    const out = join(folder, 'cuadro.jpg')
+    await thumbnail(path, out, duration)
+    return `data:image/jpeg;base64,${(await readFile(out)).toString('base64')}`
+  } catch {
+    return undefined
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
 }
 
 /** Si el video se movió o cambió de nombre, pide buscarlo y lo anota en el proyecto. */
