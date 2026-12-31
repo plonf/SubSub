@@ -1,17 +1,45 @@
+import { useState } from 'react'
 import { FONTS, PRESETS } from '../../../shared/styles'
-import type { Display, Position, SubtitleStyle, Transition } from '../../../shared/types'
+import type { Animation, Display, Position, SubtitleStyle, Transition } from '../../../shared/types'
+import { myStyles, saveMyStyles } from '../prefs'
+import { StyleSample } from './StyleSample'
 
 interface Props {
   style: SubtitleStyle
   display: Display
+  keywords: string
   /** `group` junta en un solo paso de deshacer los movimientos de un mismo control. */
   onChange: (style: SubtitleStyle, group?: string) => void
+  onKeywords: (keywords: string) => void
   longLines: number
   onSplitLong: () => void
+  onRedistribute: (maxWords: number | null) => void
 }
 
-export function StylePanel({ style, display, onChange, longLines, onSplitLong }: Props) {
+const WORDS: [string, number | null][] = [
+  ['1', 1],
+  ['3', 3],
+  ['5', 5],
+  ['Frase', null]
+]
+
+export function StylePanel(props: Props) {
+  const { style, display, keywords, onChange, longLines } = props
   const set = <K extends keyof SubtitleStyle>(key: K, value: SubtitleStyle[K]) => onChange({ ...style, [key]: value }, `style-${key}`)
+  const [mine, setMine] = useState(myStyles)
+  const [name, setName] = useState('')
+
+  const keep = (next: typeof mine) => {
+    setMine(next)
+    saveMyStyles(next)
+  }
+
+  const save = () => {
+    const title = name.trim()
+    if (!title || PRESETS.some((p) => p.name === title)) return
+    keep([...mine.filter((s) => s.name !== title), { name: title, style }])
+    setName('')
+  }
 
   const slider = (label: string, key: 'fontSize' | 'outlineWidth' | 'shadow' | 'margin' | 'boxOpacity' | 'secondaryScale', min: number, max: number, step = 1) => (
     <label>
@@ -22,7 +50,7 @@ export function StylePanel({ style, display, onChange, longLines, onSplitLong }:
     </label>
   )
 
-  const color = (label: string, key: 'color' | 'outlineColor' | 'boxColor' | 'secondaryColor') => (
+  const color = (label: string, key: 'color' | 'outlineColor' | 'boxColor' | 'secondaryColor' | 'highlightColor') => (
     <label className="row">
       <span>{label}</span>
       <input type="color" value={style[key]} onChange={(e) => set(key, e.target.value)} />
@@ -42,17 +70,63 @@ export function StylePanel({ style, display, onChange, longLines, onSplitLong }:
       <div className="presets">
         {PRESETS.map((p) => (
           <button key={p.name} onClick={() => onChange({ ...p.style })}>
-            {p.name}
+            <StyleSample style={p.style} />
+            <small>{p.name}</small>
           </button>
         ))}
+        {mine.map((p) => (
+          <div key={p.name} className="mine">
+            <button onClick={() => onChange({ ...p.style })}>
+              <StyleSample style={p.style} />
+              <small>{p.name}</small>
+            </button>
+            <button aria-label={`Borrar ${p.name}`} title="Borrar este estilo" onClick={() => keep(mine.filter((s) => s !== p))}>
+              ✕
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="save-style">
+        <input placeholder="Nombre de mi estilo" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+        <button onClick={save} disabled={!name.trim()}>
+          Guardar
+        </button>
+      </div>
+
+      <div className="words-per-line">
+        <span>Palabras por subtítulo</span>
+        <div>
+          {WORDS.map(([label, max]) => (
+            <button key={label} onClick={() => props.onRedistribute(max)}>
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {longLines > 0 && (
         <div className="long-lines">
           <span>{longLines === 1 ? 'Una línea ocupa' : `${longLines} líneas ocupan`} más de dos renglones.</span>
-          <button onClick={onSplitLong}>Partirlas</button>
+          <button onClick={props.onSplitLong}>Partirlas</button>
         </div>
       )}
+
+      <label>
+        <span>Animación</span>
+        <select value={style.animation} onChange={(e) => set('animation', e.target.value as Animation)}>
+          <option value="none">Ninguna</option>
+          <option value="highlight">Resaltar la palabra que suena</option>
+          <option value="karaoke">Karaoke (se va pintando)</option>
+          <option value="reveal">Aparecen de una en una</option>
+          <option value="bounce">La palabra crece</option>
+        </select>
+      </label>
+      {(style.animation !== 'none' && style.animation !== 'reveal') || keywords.trim() ? color('Color de resaltado', 'highlightColor') : null}
+      <label>
+        <span>Palabras clave</span>
+        <input placeholder="gratis, secreto, hoy" value={keywords} onChange={(e) => props.onKeywords(e.target.value)} />
+        <small>Se resaltan siempre. Sepáralas con comas.</small>
+      </label>
 
       <label>
         <span>Fuente</span>

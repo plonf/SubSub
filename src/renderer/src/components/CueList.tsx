@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { shownText } from '../../../shared/checks'
-import type { Cue, Display } from '../../../shared/types'
+import { learnable } from '../../../shared/replace'
+import { LOW_CONFIDENCE } from '../../../shared/segment'
+import { suggestions } from '../../../shared/suggestions'
+import type { Correction, Cue, Display } from '../../../shared/types'
+import { bare } from '../../../shared/timing'
 import { formatTime, parseTime } from '../time'
 
 interface Props {
@@ -22,6 +26,7 @@ interface Props {
   onEditing: () => void
   onConfirm: (cue: Cue) => void
   onListen: (cue: Cue) => void
+  onLearn: (correction: Correction) => void
 }
 
 interface TimeProps {
@@ -52,10 +57,25 @@ function TimeField({ value, onCommit, onFocus, label }: TimeProps) {
   )
 }
 
+/** El texto de una línea cerrada, con las palabras dudosas subrayadas. */
+function Marked({ cue }: { cue: Cue }) {
+  const weak = new Set(cue.words.filter((w) => w.conf < LOW_CONFIDENCE || w.alternative).map((w) => bare(w.text)))
+  if (cue.confirmed || !cue.doubts.length || !weak.size) return <>{cue.text}</>
+  return (
+    <>
+      {cue.text.split(/(\s+)/).map((part, i) => (weak.has(bare(part)) && bare(part) ? <u key={i}>{part}</u> : part))}
+    </>
+  )
+}
+
 export function CueList(props: Props) {
   const { cues, issues, display, selected, active, translated } = props
   const list = useRef<HTMLOListElement>(null)
   const cursor = useRef<number | null>(null)
+  /** Texto que había al empezar a escribir, para aprender de la corrección. */
+  const before = useRef('')
+  /** Al avanzar con Enter, la línea siguiente queda lista para escribir. */
+  const advancing = useRef(false)
 
   useEffect(() => {
     // El cursor es de la línea en la que se puso, no de la siguiente que se abra.
@@ -103,7 +123,31 @@ export function CueList(props: Props) {
                         aria-label="Texto"
                         rows={2}
                         value={cue.text}
-                        onFocus={props.onEditing}
+                        ref={(el) => {
+                          if (el && advancing.current) {
+                            advancing.current = false
+                            el.focus()
+                          }
+                        }}
+                        onFocus={() => {
+                          before.current = cue.text
+                          props.onEditing()
+                        }}
+                        onBlur={(e) => {
+                          const correction = learnable(before.current, e.currentTarget.value)
+                          if (correction) props.onLearn(correction)
+                        }}
+                        onKeyDown={(e) => {
+                          // Enter pasa a la siguiente; con Mayús escribe un salto de línea.
+                          if (e.key !== 'Enter' || e.shiftKey) return
+                          e.preventDefault()
+                          e.currentTarget.blur()
+                          const next = cues[i + 1]
+                          if (next) {
+                            advancing.current = true
+                            props.onSelect(next)
+                          }
+                        }}
                         onChange={(e) => props.onChange({ ...cue, text: e.target.value })}
                         onSelect={(e) => (cursor.current = e.currentTarget.selectionStart)}
                       />
@@ -131,6 +175,11 @@ export function CueList(props: Props) {
                     ))}
                   </ul>
                 )}
+                {suggestions(cue).map((s) => (
+                  <button key={s.label} className="suggestion" onClick={() => props.onChange(s.cue)}>
+                    {s.label}
+                  </button>
+                ))}
                 <div className="tools">
                   {found.length > 0 && (
                     <button className="primary" onClick={() => props.onConfirm(cue)}>
@@ -155,7 +204,7 @@ export function CueList(props: Props) {
               </>
             ) : (
               <p>
-                {shownText(cue, display)}
+                {display === 'translation' ? shownText(cue, display) : <Marked cue={cue} />}
                 {display === 'bilingual' && cue.translation && <em>{cue.translation}</em>}
               </p>
             )}

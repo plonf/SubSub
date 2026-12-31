@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { toSrt } from '../shared/srt'
+import { PRESETS } from '../shared/styles'
 import { burn, probe } from './ffmpeg'
 import { ensureModels, modelPaths } from './models'
 import { binary } from './paths'
@@ -34,7 +35,7 @@ export async function selfTest(dir: string): Promise<void> {
     const media = await probe(video)
     const { project } = await processVideo(
       { videoPath: video, name: 'muestra.mp4', media, existingProjectId: null },
-      { engine: 'local', language: 'es', review: false, translateTo: null, style: 'Clásico', glossary: '' },
+      { engine: 'local', language: 'es', review: false, translateTo: null, style: PRESETS.find((s) => s.name === 'Karaoke')!.style, glossary: '' },
       signal,
       () => {}
     )
@@ -42,8 +43,14 @@ export async function selfTest(dir: string): Promise<void> {
     log(srt)
     if (!/país/i.test(srt)) throw new Error('La transcripción no contiene lo esperado.')
     const out = join(dir, 'muestra-subtitulada.mp4')
-    await burn(project, out, 'original', signal)
+    await burn(project, out, 'original', { signal })
     log(`Video exportado: ${(await stat(out)).size} bytes`)
+
+    const short = join(dir, 'muestra-recortada.mp4')
+    await burn(project, short, 'original', { signal, cuts: [{ start: 1, end: 3 }] })
+    const saved = media.duration - (await probe(short)).duration
+    log(`Recortado: ${saved.toFixed(2)} s menos`)
+    if (Math.abs(saved - 2) > 0.2) throw new Error('El recorte no quitó lo esperado.')
     log('AUTOPRUEBA CORRECTA')
   } catch (error) {
     code = 1

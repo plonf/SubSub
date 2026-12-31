@@ -50,7 +50,8 @@ export async function publicSettings(): Promise<PublicSettings> {
     hasElevenLabsKey: !!s.elevenLabsKey,
     hasAnthropicKey: !!s.anthropicKey,
     llmModel: s.llmModel,
-    readyLanguages: await readyLanguages()
+    readyLanguages: await readyLanguages(),
+    version: app.getVersion()
   }
 }
 

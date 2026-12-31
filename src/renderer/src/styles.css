@@ -54,8 +54,11 @@ small { display: block; font-size: 12px; }
 .dropzone.dragging { border-color: var(--accent-soft); }
 .recent { display: flex; flex-direction: column; gap: 6px; }
 .recent > div { display: flex; gap: 6px; }
-.recent button:first-child { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: 12px; text-align: left; }
-.recent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; padding: 6px; }
+.recent img, .no-thumb { width: 72px; height: 48px; object-fit: cover; border-radius: 4px; background: #000; flex: none; display: grid; place-items: center; }
+.recent .info { flex: 1; min-width: 0; }
+.recent .info > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent em { color: var(--warn); font-style: normal; }
 .recent time { color: var(--muted); }
 .setup { display: flex; flex-direction: column; gap: 14px; }
 .setup h2 { overflow-wrap: anywhere; }
@@ -75,8 +78,9 @@ label.column { display: flex; flex-direction: column; gap: 5px; }
 
 /* Editor */
 .editor { height: 100%; display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr) 250px; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: 'top top top' 'left preview style' 'time time time'; }
-.editor > header { grid-area: top; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
-.editor > header strong { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor > header { grid-area: top; min-width: 0; white-space: nowrap; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.editor > header select { max-width: 150px; }
+.editor > header strong { min-width: 0; flex-shrink: 1; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 label.inline { display: flex; align-items: center; gap: 6px; }
 .left { grid-area: left; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
 .summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--line); }
@@ -108,7 +112,11 @@ label.inline { display: flex; align-items: center; gap: 6px; }
 .style-panel label { display: flex; flex-direction: column; gap: 4px; }
 .style-panel label.row { flex-direction: row; justify-content: space-between; align-items: center; }
 .style-panel output { color: var(--muted); float: right; }
-.presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.presets { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.presets > button, .mine > button:first-child { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; overflow: hidden; width: 100%; }
+.mine { position: relative; }
+.mine > button:last-child { position: absolute; top: 2px; right: 2px; padding: 0 5px; font-size: 11px; }
+.sample { font-size: 14px; padding: 1px 5px; border-radius: 3px; white-space: nowrap; }
 
 .timeline { grid-area: time; border-top: 1px solid var(--line); min-width: 0; }
 .zoom { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 2px 12px; font-size: 12px; color: var(--muted); }
@@ -158,3 +166,39 @@ label.inline { display: flex; align-items: center; gap: 6px; }
 .long-lines { display: flex; flex-direction: column; gap: 6px; color: var(--warn); font-size: 12px; }
 .cues label { display: block; }
 .transport select { padding: 3px 6px; }
+
+.save-style { display: flex; gap: 4px; }
+.save-style input { flex: 1; min-width: 0; }
+.words-per-line { display: flex; flex-direction: column; gap: 4px; }
+.words-per-line div { display: flex; gap: 4px; }
+.words-per-line button { flex: 1; padding: 4px 2px; }
+
+.suggestion { display: block; margin: 0 0 6px; font-size: 12px; border-color: var(--warn); text-align: left; }
+.cues u { text-decoration: underline dotted var(--warn); text-underline-offset: 3px; }
+.replace { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); }
+.learned { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+.learned span { flex-basis: 100%; }
+
+.transport input { min-width: 60px; }
+.zones { position: absolute; pointer-events: none; }
+.zones i { position: absolute; background: rgb(248 113 113 / 28%); }
+.covered { position: absolute; top: 8px; left: 8px; display: flex; gap: 8px; align-items: center; background: #4c1d1d; border-radius: 6px; padding: 6px 10px; font-size: 12px; }
+.cut { position: absolute; top: 16px; bottom: 0; background: repeating-linear-gradient(45deg, rgb(248 113 113 / 35%) 0 6px, transparent 6px 12px); pointer-events: none; }
+
+.dialog.wide { width: min(640px, 100%); }
+.inline-options { flex-direction: row; flex-wrap: wrap; }
+.result { border-top: 1px solid var(--line); padding-top: 8px; }
+.result h3 { display: flex; justify-content: space-between; align-items: center; margin: 0 0 4px; }
+.result p { white-space: pre-wrap; user-select: text; }
+.copy { font-size: 12px; padding: 2px 8px; }
+.range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.range .time { width: 90px; }
+.clips, .queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.clips li { display: flex; align-items: center; gap: 8px; }
+.clips li div { flex: 1; min-width: 0; }
+.clips li div input { width: 100%; }
+.queue li { border-bottom: 1px solid var(--line); padding-bottom: 4px; overflow-wrap: anywhere; }
+
+.update { position: fixed; right: 12px; bottom: 12px; z-index: 8; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 460px; background: var(--panel); border: 1px solid var(--accent-soft); border-radius: 10px; padding: 10px 14px; box-shadow: 0 8px 24px rgb(0 0 0 / 45%); animation: rise 0.3s ease-out; }
+.version { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.learned-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

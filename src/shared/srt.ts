@@ -55,3 +55,30 @@ export function toPlainText(project: Project): string {
     .join('')
     .concat('\n')
 }
+
+const TIME = /(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})/
+
+const seconds = (h = '0', m: string, s: string, ms: string) => Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(ms.padEnd(3, '0')) / 1000
+
+/** Lee un archivo SRT o VTT. */
+export function parseSubtitles(content: string): Cue[] {
+  const cues: Cue[] = []
+  for (const block of content.replace(/^\uFEFF/, '').split(/\r?\n\s*\r?\n/)) {
+    const rows = block.split(/\r?\n/)
+    const at = rows.findIndex((r) => TIME.test(r))
+    if (at < 0) continue
+    const t = TIME.exec(rows[at])!
+    const text = rows
+      .slice(at + 1)
+      .join('\n')
+      .replace(/<[^>]+>|\{\\[^}]*\}/g, '')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&')
+      .trim()
+    const start = seconds(t[1], t[2], t[3], t[4])
+    const end = seconds(t[5], t[6], t[7], t[8])
+    if (text && end > start) cues.push({ id: `s${cues.length + 1}`, start, end, text, words: [], doubts: [] })
+  }
+  return cues.sort((a, b) => a.start - b.start)
+}

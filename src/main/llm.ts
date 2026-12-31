@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { net } from 'electron'
 import { wordsChanged } from '../shared/checks'
 import { LOW_CONFIDENCE } from '../shared/segment'
-import type { Cue, Language, LlmModel, SpokenLanguage } from '../shared/types'
+import type { Clip, Cue, Language, LlmModel, PublishTexts, SpokenLanguage } from '../shared/types'
 
 const BATCH = 60
 const LANGUAGE_NAME: Record<Language, string> = { es: 'español', en: 'inglés' }
@@ -157,4 +157,49 @@ Devuelve en "lines" una traducción por cada "id". Si una línea ya está en ${L
     context.onProgress?.((i + 1) / groups.length)
   }
   return applied()
+}
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
+
+const object = (properties: Record<string, object>) => ({
+  type: 'object' as const,
+  additionalProperties: false,
+  required: Object.keys(properties),
+  properties
+})
+const text = { type: 'string' }
+const list = (items: object) => ({ type: 'array', items })
+
+/** Título, descripción, hashtags y capítulos a partir de lo que se dice. */
+export async function publishTexts(cues: Cue[], context: LlmContext): Promise<PublishTexts> {
+  const language = context.language === 'en' ? 'inglés' : 'español'
+  const system = `Preparas los textos para publicar un video a partir de su transcripción, escritos en ${language}.
+"titles": tres opciones de título, concretas y sin prometer lo que el video no da.
+"description": dos a cuatro frases que cuenten de qué trata.
+"hashtags": entre cinco y diez, con #.
+"chapters": capítulos para YouTube con el momento (m:ss) tomado de las líneas; el primero en 0:00, separados al menos diez segundos. Si el video dura menos de dos minutos, devuelve la lista vacía.
+Usa solo lo que dice la transcripción.${glossaryNote(context.glossary)}`
+  const schema = object({
+    titles: list(text),
+    description: text,
+    hashtags: list(text),
+    chapters: list(object({ time: text, title: text }))
+  })
+  return askTwice(context, system, cues.map((c) => `[${clock(c.start)}] ${c.text}`), schema)
+}
+
+/** Momentos de un video largo que funcionan como clips cortos. */
+export async function suggestClips(cues: Cue[], context: LlmContext): Promise<Clip[]> {
+  const system = `Eliges de un video largo los momentos que funcionan solos como clips cortos para redes: una idea completa, que se entienda sin lo anterior y empiece con fuerza.
+Cada clip dura entre 20 y 90 segundos y va de la línea "first" a la línea "last", ambas incluidas. Propón como mucho ocho, sin que se solapen, del mejor al peor.
+"title" es un título corto y "reason", en una frase, por qué vale la pena. Si nada da para un clip, devuelve la lista vacía.`
+  const schema = object({ clips: list(object({ first: text, last: text, title: text, reason: text })) })
+  const input = cues.map((c) => ({ id: c.id, start: Math.round(c.start), end: Math.round(c.end), text: c.text }))
+  const answer = await askTwice<{ clips: { first: string; last: string; title: string; reason: string }[] }>(context, system, input, schema)
+  const byId = new Map(cues.map((c) => [c.id, c]))
+  return answer.clips.flatMap(({ first, last, title, reason }) => {
+    const from = byId.get(first)
+    const to = byId.get(last)
+    return from && to && to.end > from.start ? [{ start: from.start, end: to.end, title, reason }] : []
+  })
 }

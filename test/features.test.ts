@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest'
+import { redistribute } from '../src/renderer/src/edit'
+import { toAss } from '../src/shared/ass'
+import { findCuts, retimed, shift, slice, stripFillers } from '../src/shared/cuts'
+import { countMatches, learnable, replaceAll } from '../src/shared/replace'
+import { alignScript } from '../src/shared/script'
+import { parseSubtitles, toSrt } from '../src/shared/srt'
+import { DEFAULT_STYLE } from '../src/shared/styles'
+import type { Cue, Project, SubtitleStyle, Word } from '../src/shared/types'
+import { timedWords } from '../src/shared/timing'
+
+const word = (text: string, start: number, end = start + 0.4): Word => ({ text, start, end, conf: 1 })
+const cue = (id: string, words: Word[], extra: Partial<Cue> = {}): Cue => ({
+  id,
+  start: words[0].start,
+  end: words[words.length - 1].end,
+  text: words.map((w) => w.text).join(' '),
+  words,
+  doubts: [],
+  ...extra
+})
+const project = (cues: Cue[], style: Partial<SubtitleStyle> = {}, extra: Partial<Project> = {}): Project => ({
+  version: 1,
+  id: 'a'.repeat(16),
+  videoPath: '/v.mp4',
+  name: 'v.mp4',
+  updatedAt: 0,
+  media: { duration: 20, width: 1080, height: 1920, videoCodec: 'h264', audioCodec: 'aac' },
+  cues,
+  style: { ...DEFAULT_STYLE, ...style },
+  display: 'original',
+  translationLanguage: null,
+  ...extra
+})
+
+const hello = cue('a', [word('Hola', 1), word('mundo', 1.5), word('cruel', 2)])
+
+describe('tiempos por palabra', () => {
+  it('usa los oídos y reparte los de las palabras escritas a mano', () => {
+    const edited = { ...hello, text: 'Hola querido mundo cruel' }
+    const times = timedWords(edited)
+    expect(times.map((w) => w.text)).toEqual(['Hola', 'querido', 'mundo', 'cruel'])
+    expect([times[0].start, times[2].start, times[3].start]).toEqual([1, 1.5, 2])
+    expect(times[1].start).toBeGreaterThanOrEqual(1.4)
+    expect(times[1].end).toBeLessThanOrEqual(1.5)
+  })
+
+  it('reparte una traducción en toda la línea, sin salirse', () => {
+    const times = timedWords(hello, 'Hello cruel world')
+    expect(times[0].start).toBe(1)
+    expect(times[2].end).toBeCloseTo(2.4)
+  })
+})
+
+describe('animación', () => {
+  const events = (p: Project) => toAss(p).split('\n').filter((l) => l.startsWith('Dialogue'))
+
+  it('crea un tramo por palabra, seguidos y con la que suena en color', () => {
+    const lines = events(project([hello], { animation: 'highlight' }))
+    expect(lines).toHaveLength(3)
+    expect(lines.map((l) => l.split(',').slice(1, 3).join('-'))).toEqual([
+      '0:00:01.00-0:00:01.50',
+      '0:00:01.50-0:00:02.00',
+      '0:00:02.00-0:00:02.40'
+    ])
+    expect(lines[1]).toContain('Hola {\\1c&H00D4FF&}mundo{\\1c&HFFFFFF&} cruel')
+  })
+
+  it('oculta lo que aún no se dice y resalta las palabras clave', () => {
+    const lines = events(project([hello], { animation: 'reveal' }, { keywords: 'cruel, otra' }))
+    expect(lines[0]).toContain('{\\1a&HFF&')
+    expect(lines[2]).toContain('{\\1c&H00D4FF&}cruel')
+  })
+
+  it('sin animación sigue siendo un solo evento', () => {
+    expect(events(project([hello]))).toHaveLength(1)
+  })
+
+  it('la transición de entrada va solo en el primer tramo', () => {
+    const lines = events(project([hello], { animation: 'highlight', transition: 'fade' }))
+    expect(lines[0]).toContain('\\fad(180,0)')
+    expect(lines[1]).not.toContain('\\fad')
+    expect(lines[2]).toContain('\\fad(0,140)')
+  })
+})
+
+describe('repartir líneas', () => {
+  const long = cue(
+    'a',
+    'uno dos tres cuatro cinco seis siete'.split(' ').map((t, i) => word(t, i))
+  )
+
+  it('parte en grupos de tres palabras con sus tiempos', () => {
+    const parts = redistribute([long], 3, () => false)
+    expect(parts.map((c) => c.text)).toEqual(['uno dos tres', 'cuatro cinco seis', 'siete'])
+    expect(parts.map((c) => c.start)).toEqual([0, 3, 6])
+  })
+
+  it('vuelve a unir en frases lo que estaba partido', () => {
+    const parts = redistribute(redistribute([long], 1, () => false), null, (c) => c.text.length > 80)
+    expect(parts.map((c) => c.text)).toEqual([long.text])
+  })
+})
+
+describe('buscar y reemplazar', () => {
+  const cues = [cue('a', [word('Cloud', 0), word('y', 1), word('cloudy', 2)], { translation: 'cloud' })]
+
+  it('solo palabras completas, respetando la mayúscula inicial', () => {
+    expect(countMatches(cues, 'cloud')).toBe(2)
+    const [done] = replaceAll(cues, 'cloud', 'claude')
+    expect([done.text, done.translation]).toEqual(['Claude y cloudy', 'claude'])
+  })
+
+  it('reconoce una corrección que vale la pena recordar', () => {
+    expect(learnable('Hablamos con Cloud hoy.', 'Hablamos con Claude hoy.')).toEqual({ from: 'Cloud', to: 'Claude' })
+    expect(learnable('hola mundo', 'Hola mundo')).toBeNull()
+    expect(learnable('uno dos', 'uno dos tres')).toBeNull()
+  })
+})
+
+describe('recortes', () => {
+  // Voz de 1 a 2,4 s, una muletilla a los 3 s y voz de 8 a 8,4 s; el resto en silencio.
+  const cues = [hello, cue('b', [word('eh', 3), word('adiós', 8)])]
+  const peaks = Array.from({ length: 1000 }, (_, i) => {
+    const t = i * 0.02
+    return (t >= 1 && t < 2.4) || (t >= 3 && t < 3.4) || (t >= 8 && t < 8.4) ? 0.6 : 0.001
+  })
+  const cutting = project(cues, {}, { cuts: { silences: true, fillers: true, minSilence: 1 } })
+
+  it('quita las pausas largas y las muletillas sin tocar la voz', () => {
+    const cuts = findCuts(cutting, peaks)
+    for (const [start, end] of [[1, 2.4], [8, 8.4]]) {
+      expect(cuts.every((c) => c.end <= start || c.start >= end)).toBe(true)
+    }
+    expect(cuts.some((c) => c.start <= 3 && c.end >= 3.4)).toBe(true)
+    expect(cuts[0].start).toBe(0)
+  })
+
+  it('mueve los subtítulos al video recortado', () => {
+    const cuts = [{ start: 0, end: 1 }, { start: 4, end: 7 }]
+    expect([shift(0.5, cuts), shift(2, cuts), shift(8, cuts)]).toEqual([0, 1, 4])
+    const out = retimed(stripFillers(cutting), cuts)
+    expect(out.cues.map((c) => [c.text, c.start])).toEqual([['Hola mundo cruel', 0], ['adiós', 2]])
+  })
+
+  it('recorta un tramo para un clip', () => {
+    const clip = slice(cutting, { start: 2, end: 9 })
+    expect(clip.media.duration).toBe(7)
+    expect(clip.cues.map((c) => [c.id, c.start])).toEqual([['a', 0], ['b', 1]])
+  })
+})
+
+describe('importar y guion', () => {
+  it('lee el SRT que exporta y un VTT', () => {
+    expect(parseSubtitles(toSrt(project([hello])))[0]).toMatchObject({ start: 1, end: 2.4, text: 'Hola mundo cruel' })
+    expect(parseSubtitles('WEBVTT\n\n00:01.500 --> 00:03.000\n<i>a &amp; b</i>\n')[0]).toMatchObject({ start: 1.5, end: 3, text: 'a & b' })
+  })
+
+  it('pone el texto del guion en los tiempos del audio', () => {
+    const heard = [cue('a', [word('ola', 0), word('mundo', 1)]), cue('b', [word('como', 2), word('estas', 3)])]
+    const { cues, match } = alignScript(heard, '¡Hola, mundo! ¿Cómo estás?')
+    expect(cues.map((c) => c.text)).toEqual(['¡Hola, mundo!', '¿Cómo estás?'])
+    expect(match).toBe(0.75)
+  })
+})

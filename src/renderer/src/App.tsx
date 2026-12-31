@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import type { LoadedProject, Progress, PublicSettings } from '../../shared/types'
+import type { LoadedProject, Progress, PublicSettings, Update } from '../../shared/types'
 import { Editor } from './components/Editor'
 import { Help } from './components/Help'
 import { Home } from './components/Home'
 import { SettingsDialog } from './components/SettingsDialog'
 import { Success } from './components/Success'
 
-export type Run = <T>(work: () => Promise<T>) => Promise<T | undefined>
+/** `label` añade una línea al aviso de progreso, por ejemplo qué video de la cola va. */
+export type Run = <T>(work: (label: (text: string) => void) => Promise<T>) => Promise<T | undefined>
 
 export function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null)
@@ -17,6 +18,9 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [help, setHelp] = useState<'first' | 'asked' | null>(() => (localStorage.getItem('tutorialSeen') ? null : 'first'))
   const [ready, setReady] = useState('')
+  const [label, setLabel] = useState('')
+  const [update, setUpdate] = useState<Update | null>(null)
+  const [incoming, setIncoming] = useState<File[]>([])
 
   const closeHelp = () => {
     localStorage.setItem('tutorialSeen', '1')
@@ -30,6 +34,8 @@ export function App() {
 
   useEffect(() => {
     void window.api.getSettings().then(setSettings)
+    // Sin conexión no pasa nada: se vuelve a mirar la próxima vez.
+    void window.api.checkUpdate().then(setUpdate, () => {})
     return window.api.onProgress(setProgress)
   }, [])
 
@@ -51,8 +57,9 @@ export function App() {
     setBusy(true)
     setProgress(null)
     setMessages([])
+    setLabel('')
     try {
-      return await work()
+      return await work(setLabel)
     } catch (error) {
       const message = (error as Error).message
       if (message !== 'CANCELADO') setMessages([message])
@@ -83,12 +90,35 @@ export function App() {
           onSettings={() => setShowSettings(true)}
           onHelp={() => setHelp('asked')}
           notify={setMessages}
+          onOpenFiles={(files) => {
+            setLoaded(null)
+            setIncoming(files)
+          }}
         />
       ) : (
-        <Home settings={settings} run={run} open={open} onSettings={() => setShowSettings(true)} onHelp={() => setHelp('asked')} />
+        <Home
+          settings={settings}
+          run={run}
+          open={open}
+          onSettings={() => setShowSettings(true)}
+          onHelp={() => setHelp('asked')}
+          notify={setMessages}
+          incoming={incoming}
+          onIncoming={() => setIncoming([])}
+        />
       )}
 
-      {showSettings && <SettingsDialog settings={settings} onSaved={setSettings} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsDialog settings={settings} onSaved={setSettings} onUpdate={setUpdate} onClose={() => setShowSettings(false)} />}
+
+      {update && !busy && (
+        <div className="update" role="status">
+          <span>Hay una versión nueva de SubSub ({update.version}).</span>
+          <button className="primary" onClick={() => void run(() => window.api.installUpdate())}>
+            Actualizar ahora
+          </button>
+          <button onClick={() => setUpdate(null)}>Después</button>
+        </div>
+      )}
 
       {help && <Help firstTime={help === 'first'} onClose={closeHelp} />}
 
@@ -113,6 +143,7 @@ export function App() {
       {busy && (
         <div className="overlay">
           <div className="dialog progress">
+            {label && <strong>{label}</strong>}
             <p>{progress?.stage ?? 'Un momento…'}</p>
             <progress value={progress?.value ?? undefined} max={1} />
             {progress?.value != null && (

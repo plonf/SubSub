@@ -2,13 +2,13 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildCues, maxCharsPerLine } from '../shared/segment'
-import { DEFAULT_STYLE, PRESETS } from '../shared/styles'
-import type { Cue, Language, OpenedVideo, ProcessResult, Progress, Project, TranscribeOptions, Word } from '../shared/types'
+import { applyCorrections } from '../shared/replace'
+import type { Cue, Language, OpenedVideo, ProcessResult, Progress, Project, SubtitleStyle, TranscribeOptions, Word } from '../shared/types'
 import * as ffmpeg from './ffmpeg'
 import { Incomplete, reviewCues, translateCues, type LlmContext } from './llm'
 import { ensureModels } from './models'
 import { secrets } from './settings'
-import { idFor, savePeaks, saveProject } from './store'
+import { idFor, savePeaks, saveProject, thumbnailFile } from './store'
 import { glossaryTerms, transcribeElevenLabs } from './transcribe/elevenlabs'
 import { transcribeLocal } from './transcribe/local'
 
@@ -48,14 +48,17 @@ export async function processVideo(
       report({ stage: 'Transcribiendo con ElevenLabs', value: null })
       const flac = join(work, 'audio.flac')
       await ffmpeg.encodeFlac(videoPath, flac, signal)
-      words = await transcribeElevenLabs(flac, settings.elevenLabsKey!, options.glossary, signal, options.language)
+      const terms = [options.glossary, ...(options.corrections ?? []).map((c) => c.to)].join('\n')
+      words = await transcribeElevenLabs(flac, settings.elevenLabsKey!, terms, signal, options.language)
     }
   } finally {
     await rm(work, { recursive: true, force: true })
   }
   if (!words.length) throw new Error('No se detectó ninguna voz en el video.')
 
-  const style = { ...(PRESETS.find((p) => p.name === options.style)?.style ?? DEFAULT_STYLE) }
+  const { style, corrections = [] } = options
+  // Lo que la persona pidió recordar también orienta a Claude y ElevenLabs.
+  const glossary = [options.glossary, ...corrections.map((c) => c.to)].filter(Boolean).join('\n')
   const project: Project = {
     version: 1,
     id,
@@ -63,7 +66,7 @@ export async function processVideo(
     name: video.name,
     updatedAt: Date.now(),
     media,
-    cues: buildCues(words, maxCharsPerLine(media.width, media.height, style.fontSize)),
+    cues: applyCorrections(buildCues(words, maxCharsPerLine(media.width, media.height, style.fontSize)), corrections),
     style,
     display: 'original',
     translationLanguage: null,
@@ -77,7 +80,7 @@ export async function processVideo(
     return {
       key: settings.anthropicKey!,
       model: settings.llmModel,
-      glossary: options.glossary,
+      glossary,
       language: options.language,
       signal,
       onProgress: (value) => report({ stage, value })
@@ -103,6 +106,7 @@ export async function processVideo(
   }
 
   await saveProject(project)
+  await addThumbnail(project)
   if (options.review) {
     await optional('corregir el texto', async () => {
       project.cues = await reviewCues(project.cues, context('Revisando el texto'))
@@ -142,4 +146,50 @@ export async function translate(project: Project, to: Language, context: LlmCont
     apply(error.cues)
     return `Se tradujeron ${error.done} de ${error.total} líneas. ${error.message} Vuelve a elegir el idioma para completar.`
   }
+}
+
+/** La miniatura es un adorno: si falla, no se detiene nada. */
+export async function addThumbnail(project: Project): Promise<void> {
+  await ffmpeg.thumbnail(project.videoPath, thumbnailFile(project.id), project.media.duration).catch(() => {})
+}
+
+/** Un proyecto a partir de subtítulos ya hechos, sin transcribir. */
+export async function importProject(
+  video: OpenedVideo,
+  cues: Cue[],
+  style: SubtitleStyle,
+  signal: AbortSignal,
+  report: Report
+): Promise<ProcessResult> {
+  if (!cues.length) throw new Error('El archivo no tiene subtítulos que se puedan leer.')
+  const id = await idFor(video.videoPath)
+  const work = await mkdtemp(join(tmpdir(), 'subsub-'))
+  try {
+    let peaks: number[] = []
+    if (video.media.audioCodec) {
+      report({ stage: 'Extrayendo el audio', value: null })
+      const raw = join(work, 'audio.f32')
+      await ffmpeg.extractAudio(video.videoPath, raw, signal)
+      peaks = await ffmpeg.peaks(raw)
+    }
+    await savePeaks(id, peaks)
+  } finally {
+    await rm(work, { recursive: true, force: true })
+  }
+  const project: Project = {
+    version: 1,
+    id,
+    videoPath: video.videoPath,
+    name: video.name,
+    updatedAt: Date.now(),
+    media: video.media,
+    cues: cues.filter((c) => c.start < video.media.duration),
+    style,
+    display: 'original',
+    translationLanguage: null
+  }
+  await saveProject(project)
+  await addThumbnail(project)
+  const outside = cues.length - project.cues.length
+  return { project, warnings: outside ? [`${outside} líneas quedaban después del final del video y se omitieron.`] : [] }
 }

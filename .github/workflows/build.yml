@@ -9,10 +9,15 @@ on:
 
 concurrency:
   group: instaladores
-  cancel-in-progress: true
+  # Interrumpir a medio publicar dejaría la descarga vacía: cada compilación termina.
+  cancel-in-progress: false
 
 permissions:
   contents: write
+
+env:
+  # Cada compilación es una versión nueva, para que las apps instaladas sepan que hay algo nuevo.
+  APP_VERSION: 0.2.${{ github.run_number }}
 
 jobs:
   build:
@@ -22,10 +27,17 @@ jobs:
         include:
           - os: windows-latest
             script: dist:win
-            installer: dist/SubSub-Windows.exe
+            target: --win
+            files: |
+              dist/SubSub-Windows.exe
+              dist/update-windows.json
           - os: macos-15
             script: dist:mac
-            installer: dist/SubSub-Mac.dmg
+            target: --mac
+            files: |
+              dist/SubSub-Mac.dmg
+              dist/SubSub-Mac.zip
+              dist/update-mac.json
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -38,7 +50,8 @@ jobs:
       - run: npm run ffmpeg
       - run: npm run typecheck
       - run: npm test
-      - run: npm run ${{ matrix.script }}
+      - run: npm run ${{ matrix.script }} -- -c.extraMetadata.version=${{ env.APP_VERSION }}
+      - run: node scripts/manifest.mjs dist ${{ env.APP_VERSION }}
 
       - name: Probar la app empaquetada (Windows)
         if: runner.os == 'Windows'
@@ -58,10 +71,17 @@ jobs:
           cat "$dir/resultado.txt"
           exit $status
 
+      - name: Probar que se actualiza sola
+        shell: bash
+        run: |
+          npx electron-builder ${{ matrix.target }} --publish never -c.extraMetadata.version=9.0.0 -c.directories.output=dist-next
+          node scripts/manifest.mjs dist-next 9.0.0
+          node scripts/test-update.mjs dist dist-next 9.0.0
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ runner.os }}
-          path: ${{ matrix.installer }}
+          path: ${{ matrix.files }}
           if-no-files-found: error
 
   publish:
@@ -80,5 +100,5 @@ jobs:
           gh release delete ultima-version --cleanup-tag --yes || true
           gh release create ultima-version instaladores/* \
             --target "$GITHUB_SHA" \
-            --title "SubSub (última versión)" \
-            --notes "Descarga SubSub-Windows.exe o SubSub-Mac.dmg. Las instrucciones están en la portada del repositorio."
+            --title "SubSub $APP_VERSION" \
+            --notes "Para instalar, descarga SubSub-Windows.exe o SubSub-Mac.dmg; los demás archivos los usa la app para actualizarse sola."

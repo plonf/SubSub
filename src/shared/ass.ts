@@ -1,5 +1,6 @@
 import type { Cue, Project, SubtitleStyle } from './types'
 import { maxCharsPerLine, wrapText } from './segment'
+import { bare, timedWords, tokens } from './timing'
 
 export function assColor(hex: string, opacity = 1): string {
   const [r, g, b] = [1, 3, 5].map((i) => hex.slice(i, i + 2).toUpperCase())
@@ -22,43 +23,101 @@ export function assTime(seconds: number): string {
 // ASS no tiene escapes: las llaves abren etiquetas y la barra invertida inicia saltos.
 const clean = (text: string) => text.replace(/\{/g, '(').replace(/\}/g, ')').replace(/\\/g, '/')
 
-function lines(text: string, maxChars: number, style: SubtitleStyle): string {
+const color = (hex: string) => assColor(hex).slice(4)
+
+export const keywordSet = (keywords = '') => new Set(keywords.split(/[,\n]+/).flatMap(tokens).map(bare).filter(Boolean))
+
+/** Texto repartido en renglones; `decorate` puede envolver cada palabra en etiquetas. */
+function lines(text: string, maxChars: number, style: SubtitleStyle, decorate?: (word: string, index: number) => string): string {
   const shown = style.uppercase ? text.toLocaleUpperCase('es') : text
-  return wrapText(shown, maxChars).map(clean).join('\\N')
+  let index = 0
+  return wrapText(shown, maxChars)
+    .map((line) => {
+      if (!decorate) return clean(line)
+      return tokens(line)
+        .map((word) => decorate(clean(word), index++))
+        .join(' ')
+    })
+    .join('\\N')
 }
 
-function transitionTags(style: SubtitleStyle, width: number, height: number, marginV: number): string {
-  switch (style.transition) {
-    case 'fade':
-      return '{\\fad(180,140)}'
-    case 'pop':
-      return '{\\fad(60,60)\\fscx75\\fscy75\\t(0,110,\\fscx108\\fscy108)\\t(110,180,\\fscx100\\fscy100)}'
-    case 'slide': {
-      const x = Math.round(width / 2)
-      const y = style.position === 'bottom' ? height - marginV : style.position === 'top' ? marginV : Math.round(height / 2)
-      const offset = Math.round(height * 0.03)
-      return `{\\fad(120,100)\\move(${x},${y + offset},${x},${y},0,180)}`
+/** Etiquetas de cada palabra según la animación; `now` es la palabra que está sonando. */
+function decorator(style: SubtitleStyle, keywords: Set<string>, now: number) {
+  if (style.animation === 'none' && !keywords.size) return undefined
+  const base = `\\1c&H${color(style.color)}&`
+  const marked = `\\1c&H${color(style.highlightColor)}&`
+  return (word: string, index: number) => {
+    const key = keywords.has(bare(word))
+    const current = index === now
+    if (style.animation === 'reveal' && index > now) {
+      // Se oculta sin quitarla, para que el texto no se mueva al aparecer.
+      const shadow = style.box ? ['', ''] : ['\\4a&HFF&', '\\4a&H7F&']
+      return `{\\1a&HFF&\\3a&HFF&${shadow[0]}}${word}{\\1a&H00&\\3a&H00&${shadow[1]}}`
     }
-    default:
-      return ''
+    const spoken = style.animation === 'karaoke' && index <= now
+    const lit = key || spoken || (current && (style.animation === 'highlight' || style.animation === 'bounce'))
+    const grow = current && style.animation === 'bounce'
+    if (!lit && !grow) return word
+    return `{${marked}${grow ? '\\fscx110\\fscy110' : ''}}${word}{${base}${grow ? '\\fscx100\\fscy100' : ''}}`
   }
 }
 
-function dialogue(cue: Cue, project: Project, maxChars: number): string {
+/** Transición de entrada y salida; en una línea animada se reparte entre su primer y último tramo. */
+function transitionTags(style: SubtitleStyle, width: number, height: number, marginV: number, first: boolean, last: boolean): string {
+  const fade = (into: number, out: number) => (first || last ? `\\fad(${first ? into : 0},${last ? out : 0})` : '')
+  let tags = ''
+  switch (style.transition) {
+    case 'fade':
+      tags = fade(180, 140)
+      break
+    case 'pop':
+      tags = fade(60, 60)
+      // El rebote choca con la animación que ya agranda palabras.
+      if (first && style.animation !== 'bounce') {
+        tags += '\\fscx75\\fscy75\\t(0,110,\\fscx108\\fscy108)\\t(110,180,\\fscx100\\fscy100)'
+      }
+      break
+    case 'slide': {
+      tags = fade(120, 100)
+      if (first) {
+        const x = Math.round(width / 2)
+        const y = style.position === 'bottom' ? height - marginV : style.position === 'top' ? marginV : Math.round(height / 2)
+        tags += `\\move(${x},${y + Math.round(height * 0.03)},${x},${y},0,180)`
+      }
+      break
+    }
+  }
+  return tags && `{${tags}}`
+}
+
+function dialogues(cue: Cue, project: Project, maxChars: number, keywords: Set<string>): string[] {
   const { style, display, media } = project
   const k = Math.min(media.width, media.height) / 1080
   const marginV = Math.round((style.margin / 100) * media.height)
-  let body: string
-  if (display === 'bilingual' && cue.translation) {
+  const bilingual = display === 'bilingual' && !!cue.translation
+  const main = display === 'translation' ? cue.translation || cue.text : cue.text
+  let second = ''
+  if (bilingual) {
     const size = Math.round(style.fontSize * k * style.secondaryScale)
-    const color = assColor(style.secondaryColor).slice(4)
     const secondMax = Math.round(maxChars / style.secondaryScale)
-    body = `${lines(cue.text, maxChars, style)}\\N{\\fs${size}\\1c&H${color}&}${lines(cue.translation, secondMax, style)}`
-  } else {
-    body = lines(display === 'translation' ? cue.translation || cue.text : cue.text, maxChars, style)
+    second = `\\N{\\fs${size}\\1c&H${color(style.secondaryColor)}&}${lines(cue.translation!, secondMax, style)}`
   }
-  const tags = transitionTags(style, media.width, media.height, marginV)
-  return `Dialogue: 0,${assTime(cue.start)},${assTime(cue.end)},Default,,0,0,0,,${tags}${body}`
+
+  // Sin animación basta un evento; con ella, uno por cada palabra que suena.
+  const starts =
+    style.animation === 'none' ? [cue.start] : timedWords(cue, main).map((w, i) => (i ? w.start : cue.start))
+  if (!starts.length) starts.push(cue.start)
+  const events = starts
+    .map((start, word) => ({ start, end: starts[word + 1] ?? cue.end, word }))
+    // Dos palabras en el mismo instante no dan para un evento propio.
+    .filter((e) => Math.round(e.end * 100) > Math.round(e.start * 100))
+
+  return events.map((event, i) => {
+    const now = style.animation === 'none' ? -1 : event.word
+    const tags = transitionTags(style, media.width, media.height, marginV, i === 0, i === events.length - 1)
+    const body = lines(main, maxChars, style, decorator(style, keywords, now)) + second
+    return `Dialogue: 0,${assTime(event.start)},${assTime(event.end)},Default,,0,0,0,,${tags}${body}`
+  })
 }
 
 /** El mismo archivo alimenta la vista previa y el render final. */
@@ -101,10 +160,11 @@ export function toAss(project: Project): string {
     marginV,
     1
   ].join(',')
+  const keywords = keywordSet(project.keywords)
   const events = [...project.cues]
     .filter((c) => c.end > c.start && c.text.trim())
     .sort((a, b) => a.start - b.start)
-    .map((c) => dialogue(c, project, maxChars))
+    .flatMap((c) => dialogues(c, project, maxChars, keywords))
   return `[Script Info]
 ScriptType: v4.00+
 PlayResX: ${media.width}

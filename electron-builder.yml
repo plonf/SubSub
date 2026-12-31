@@ -28,8 +28,12 @@ nsis:
 
 mac:
   icon: build/icon.icns
+  artifactName: SubSub-Mac.${ext}
   target:
     - target: dmg
+      arch: arm64
+    # La app instalada se actualiza con el zip; el dmg es para la primera vez.
+    - target: zip
       arch: arm64
   category: public.app-category.video
   # Firma local sin certificado de pago: macOS pedirá confirmar la primera vez.
@@ -38,9 +42,6 @@ mac:
   extraResources:
     - from: resources/bin/darwin-arm64
       to: bin
-dmg:
-  artifactName: SubSub-Mac.dmg
-
 linux:
   icon: build/icon.png
   target: dir

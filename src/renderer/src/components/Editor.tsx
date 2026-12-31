@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toAss } from '../../../shared/ass'
 import { allIssues, shownText } from '../../../shared/checks'
+import { findCuts } from '../../../shared/cuts'
+import { countMatches, replaceAll } from '../../../shared/replace'
 import { maxCharsPerLine, round, wrapText } from '../../../shared/segment'
-import type { Cue, Display, Language, LoadedProject, Project, PublicSettings } from '../../../shared/types'
+import type { Clip, Correction, Cue, Display, Language, LoadedProject, Project, PublicSettings } from '../../../shared/types'
 import type { Run } from '../App'
-import { mergeCues, newId, retime, splitCue, splitLong } from '../edit'
+import { mergeCues, newId, redistribute, retime, splitCue, splitLong } from '../edit'
+import { remember } from '../prefs'
 import { CueList } from './CueList'
 import { ExportDialog } from './ExportDialog'
 import { Preview } from './Preview'
 import { StylePanel } from './StylePanel'
 import { Timeline } from './Timeline'
+import { ClipsDialog, CutsDialog, PublishDialog, ScriptDialog } from './Tools'
 
 interface Props {
   loaded: LoadedProject
@@ -19,7 +23,11 @@ interface Props {
   onSettings: () => void
   onHelp: () => void
   notify: (messages: string[]) => void
+  /** Se soltó otro video sobre el editor. */
+  onOpenFiles: (files: File[]) => void
 }
+
+type Tool = 'replace' | 'cuts' | 'script' | 'clips' | 'publish'
 
 interface History {
   past: Project[]
@@ -29,7 +37,7 @@ interface History {
   group: string
 }
 
-export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, notify }: Props) {
+export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, notify, onOpenFiles }: Props) {
   const [history, setHistory] = useState<History>({ past: [], present: loaded.project, future: [], group: '' })
   const project = history.present
   const { duration } = project.media
@@ -42,6 +50,17 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   /** Momento en que debe detenerse la reproducción de una sola línea. */
   const stopAt = useRef<number | null>(null)
   const video = useRef<HTMLVideoElement>(null)
+  const [tool, setTool] = useState<Tool | null>(null)
+  const [find, setFind] = useState('')
+  const [replacement, setReplacement] = useState('')
+  const [keep, setKeep] = useState(false)
+  const [learned, setLearned] = useState<Correction | null>(null)
+  const [clips, setClips] = useState<(Clip & { chosen: boolean })[]>([])
+  /** Herramienta que se vuelve a abrir cuando termina de verse un clip. */
+  const reopen = useRef<Tool | null>(null)
+  const cuts = useMemo(() => findCuts(project, loaded.peaks), [project.cues, project.cuts, project.media, loaded.peaks])
+  const skip = useRef(cuts)
+  skip.current = cuts
 
   const commit = (next: Project, group = '') =>
     setHistory((h) => ({
@@ -92,6 +111,9 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         stopAt.current = null
         el.pause()
       }
+      // La vista previa salta lo que la exportación va a quitar.
+      const cut = el && skip.current.find((c) => el.currentTime >= c.start && el.currentTime < c.end - 0.05)
+      if (cut) el.currentTime = cut.end
       if (el) setTime(el.currentTime)
       frame = requestAnimationFrame(tick)
     }
@@ -106,7 +128,10 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
       const target = e.target as HTMLElement
       const typing = target.matches('input:not([type=range]):not([type=checkbox]), textarea, select')
       const letter = e.key.toLowerCase()
-      if (e.ctrlKey || e.metaKey) {
+      if ((e.ctrlKey || e.metaKey) && letter === 'f') {
+        e.preventDefault()
+        setTool('replace')
+      } else if (e.ctrlKey || e.metaKey) {
         if (typing || (letter !== 'z' && letter !== 'y')) return
         e.preventDefault()
         if (letter === 'y' || e.shiftKey) redo()
@@ -185,12 +210,31 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
   }
 
   const tooLong = (cue: Cue) => wrapText(shownText(cue, project.display), maxChars).length > 2
+  const matches = tool === 'replace' ? countMatches(project.cues, find) : 0
+  const replace_ = () => {
+    setCues(replaceAll(project.cues, find, replacement))
+    if (keep && replacement.trim()) remember({ from: find.trim(), to: replacement.trim() })
+  }
+  const playClip = (clip: Clip) => {
+    setTool(null)
+    reopen.current = 'clips'
+    listen({ id: '', text: '', words: [], doubts: [], start: clip.start, end: clip.end })
+  }
   const longLines = project.cues.filter(tooLong).length
 
   const setDisplay = (display: Display) => commit({ ...project, display })
 
   return (
-    <div className="editor">
+    <div
+      className="editor"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault()
+        if (e.dataTransfer.files.length && confirm('¿Cerrar este video y abrir el nuevo? Los cambios ya están guardados.')) {
+          onOpenFiles([...e.dataTransfer.files])
+        }
+      }}
+    >
       <header>
         <button onClick={onClose}>← Inicio</button>
         <strong title={project.videoPath}>{project.name}</strong>
@@ -224,6 +268,23 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           <option value="en">Al inglés</option>
           <option value="es">Al español</option>
         </select>
+        <select
+          value=""
+          aria-label="Herramientas"
+          onChange={(e) => {
+            video.current?.pause()
+            setTool(e.target.value as Tool)
+          }}
+        >
+          <option value="" disabled>
+            Herramientas…
+          </option>
+          <option value="replace">Buscar y reemplazar</option>
+          <option value="cuts">Recortar silencios y muletillas</option>
+          <option value="script">Aplicar un guion</option>
+          <option value="clips">Sacar clips</option>
+          <option value="publish">Textos para publicar</option>
+        </select>
         <button onClick={onHelp}>Ayuda</button>
         <button onClick={onSettings}>Ajustes</button>
         <button className="primary" onClick={() => setExporting(true)}>
@@ -244,7 +305,25 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
             + Línea
           </button>
         </div>
+        {tool === 'replace' && (
+          <div className="replace">
+            <input autoFocus placeholder="Buscar" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setTool(null)} />
+            <input placeholder="Reemplazar por" value={replacement} onChange={(e) => setReplacement(e.target.value)} />
+            <label className="inline">
+              <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
+              Recordar para próximos videos
+            </label>
+            <div className="actions">
+              <span className="grow muted">{find.trim() && `${matches} ${matches === 1 ? 'coincidencia' : 'coincidencias'}`}</span>
+              <button onClick={() => setTool(null)}>Cerrar</button>
+              <button className="primary" disabled={!matches} onClick={replace_}>
+                Reemplazar todo
+              </button>
+            </div>
+          </div>
+        )}
         <CueList
+          onLearn={setLearned}
           translated={!!project.translationLanguage}
           onEditing={pause}
           onConfirm={confirmCue}
@@ -274,6 +353,23 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
           }}
           onDelete={(cue) => setCues(project.cues.filter((c) => c.id !== cue.id))}
         />
+        {learned && (
+          <div className="learned" role="status">
+            <span>
+              ¿Recordar «{learned.from}» → «{learned.to}» para otros videos?
+            </span>
+            <button
+              className="primary"
+              onClick={() => {
+                remember(learned)
+                setLearned(null)
+              }}
+            >
+              Recordar
+            </button>
+            <button onClick={() => setLearned(null)}>No</button>
+          </div>
+        )}
       </section>
 
       <Preview
@@ -288,16 +384,26 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         onPlaying={(p) => {
           setPlaying(p)
           if (!p && video.current) setTime(video.current.currentTime)
+          if (!p && reopen.current) {
+            setTool(reopen.current)
+            reopen.current = null
+          }
         }}
         onError={() => setVideoError('La vista previa no puede reproducir este video.')}
+        media={project.media}
+        style={project.style}
+        onMargin={(margin) => commit({ ...project, style: { ...project.style, margin } })}
       />
 
       <StylePanel
         style={project.style}
         display={project.display}
         onChange={(style, group) => commit({ ...project, style }, group)}
+        keywords={project.keywords ?? ''}
+        onKeywords={(keywords) => commit({ ...project, keywords }, 'keywords')}
         longLines={longLines}
         onSplitLong={() => setCues(splitLong(project.cues, tooLong))}
+        onRedistribute={(max) => setCues(redistribute(project.cues, max, tooLong))}
       />
 
       <Timeline
@@ -310,10 +416,49 @@ export function Editor({ loaded, settings, run, onClose, onSettings, onHelp, not
         onSelect={setSelected}
         onSeek={seek}
         onChange={(cue) => replace(cue)}
+        cuts={cuts}
       />
 
       {(saveError || videoError) && <div className="save-error">{saveError || videoError}</div>}
-      {exporting && <ExportDialog project={project} pending={doubtful.length} run={run} onClose={() => setExporting(false)} />}
+      {exporting && <ExportDialog project={project} cuts={cuts} pending={doubtful.length} run={run} onClose={() => setExporting(false)} />}
+      {tool === 'cuts' && <CutsDialog project={project} cuts={cuts} onChange={(c) => commit({ ...project, cuts: c }, 'cuts')} onClose={() => setTool(null)} />}
+      {tool === 'script' && <ScriptDialog cues={project.cues} onApply={setCues} onClose={() => setTool(null)} />}
+      {tool === 'publish' &&
+        (settings.hasAnthropicKey ? (
+          <PublishDialog project={project} run={run} onClose={() => setTool(null)} />
+        ) : (
+          <div className="overlay">
+            <div className="dialog">
+              <p>Para escribir los textos agrega tu clave de Anthropic en Ajustes.</p>
+              <div className="actions">
+                <button onClick={() => setTool(null)}>Cerrar</button>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    setTool(null)
+                    onSettings()
+                  }}
+                >
+                  Abrir Ajustes
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      {tool === 'clips' && (
+        <ClipsDialog
+          project={project}
+          time={time}
+          clips={clips}
+          setClips={setClips}
+          hasKey={settings.hasAnthropicKey}
+          cut={cuts.length > 0}
+          run={run}
+          onPlay={playClip}
+          onSettings={onSettings}
+          onClose={() => setTool(null)}
+        />
+      )}
     </div>
   )
 }

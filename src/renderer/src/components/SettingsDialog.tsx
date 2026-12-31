@@ -1,14 +1,29 @@
 import { useEscape } from '../useEscape'
 import { useState } from 'react'
-import type { LlmModel, PublicSettings } from '../../../shared/types'
+import type { LlmModel, PublicSettings, Update } from '../../../shared/types'
+import { corrections, saveCorrections } from '../prefs'
 
 interface Props {
   settings: PublicSettings
   onSaved: (settings: PublicSettings) => void
   onClose: () => void
+  onUpdate: (update: Update) => void
 }
 
-export function SettingsDialog({ settings, onSaved, onClose }: Props) {
+export function SettingsDialog({ settings, onSaved, onClose, onUpdate }: Props) {
+  const [learned, setLearned] = useState(corrections)
+  const [status, setStatus] = useState('')
+  const check = async () => {
+    setStatus('Buscando…')
+    try {
+      const update = await window.api.checkUpdate()
+      if (!update) return setStatus('Tienes la última versión.')
+      onUpdate(update)
+      onClose()
+    } catch (e) {
+      setStatus((e as Error).message)
+    }
+  }
   const [anthropic, setAnthropic] = useState('')
   const [eleven, setEleven] = useState('')
   const [model, setModel] = useState<LlmModel>(settings.llmModel)
@@ -68,6 +83,32 @@ export function SettingsDialog({ settings, onSaved, onClose }: Props) {
           settings.hasElevenLabsKey,
           () => void save({ elevenLabsKey: '' }, false)
         )}
+        {learned.length > 0 && (
+          <fieldset>
+            <legend>Correcciones que recuerdo</legend>
+            {learned.map((c) => (
+              <div key={c.from} className="learned-row">
+                <span>
+                  «{c.from}» → «{c.to}»
+                </span>
+                <button
+                  onClick={() => {
+                    const next = learned.filter((x) => x !== c)
+                    setLearned(next)
+                    saveCorrections(next)
+                  }}
+                >
+                  Olvidar
+                </button>
+              </div>
+            ))}
+          </fieldset>
+        )}
+        <div className="version">
+          <span className="muted">Versión {settings.version}</span>
+          <button onClick={() => void check()}>Buscar actualizaciones</button>
+          {status && <small role="status">{status}</small>}
+        </div>
         {error && <p className="error">{error}</p>}
         <div className="actions">
           <button onClick={onClose}>Cancelar</button>

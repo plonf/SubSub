@@ -8,7 +8,7 @@ import type { Cue } from '../src/shared/types'
 const fetch = vi.fn()
 vi.mock('electron', () => ({ net: { fetch: (...args: unknown[]) => fetch(...args) } }))
 
-const { Incomplete, reviewCues, translateCues } = await import('../src/main/llm')
+const { Incomplete, publishTexts, reviewCues, suggestClips, translateCues } = await import('../src/main/llm')
 const { transcribeElevenLabs } = await import('../src/main/transcribe/elevenlabs')
 
 function claudeReply(text: string, stop = 'end_turn'): Response {
@@ -65,6 +65,24 @@ describe('Claude', () => {
     expect(error).toBeInstanceOf(Incomplete)
     expect([error.done, error.total]).toEqual([60, 61])
     expect([error.cues[0].translation, error.cues[60].translation]).toEqual(['hello', undefined])
+  })
+})
+
+describe('Claude para publicar', () => {
+  it('devuelve los textos con la forma pedida', async () => {
+    const texts = { titles: ['Uno'], description: 'D', hashtags: ['#a'], chapters: [] }
+    fetch.mockImplementation(async () => claudeReply(JSON.stringify(texts)))
+    expect(await publishTexts([cue('a', 'hola')], context)).toEqual(texts)
+  })
+
+  it('convierte las líneas elegidas en clips con sus tiempos', async () => {
+    const cues = [{ ...cue('a', 'uno'), start: 5, end: 8 }, { ...cue('b', 'dos'), start: 9, end: 30 }]
+    const clips = [
+      { first: 'a', last: 'b', title: 'T', reason: 'R' },
+      { first: 'a', last: 'no-existe', title: 'X', reason: '' }
+    ]
+    fetch.mockImplementation(async () => claudeReply(JSON.stringify({ clips })))
+    expect(await suggestClips(cues, context)).toEqual([{ start: 5, end: 30, title: 'T', reason: 'R' }])
   })
 })
 

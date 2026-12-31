@@ -9,6 +9,8 @@ export const FONTS = [
 ]
 
 const base: SubtitleStyle = {
+  animation: 'none',
+  highlightColor: '#FFD400',
   fontFamily: 'Poppins',
   fontSize: 58,
   color: '#FFFFFF',
@@ -54,6 +56,24 @@ export const PRESETS: { name: string; style: SubtitleStyle }[] = [
   {
     name: 'Amarillo',
     style: { ...base, fontFamily: 'Bebas Neue', fontSize: 80, bold: false, color: '#FFD400', outlineWidth: 4, transition: 'slide' }
+  },
+  {
+    name: 'Karaoke',
+    style: { ...base, fontFamily: 'Montserrat', fontSize: 68, outlineWidth: 5, margin: 22, animation: 'highlight' }
+  },
+  {
+    name: 'Impacto',
+    style: {
+      ...base,
+      fontFamily: 'Anton',
+      fontSize: 92,
+      bold: false,
+      uppercase: true,
+      outlineWidth: 7,
+      margin: 26,
+      animation: 'bounce',
+      highlightColor: '#4ADE80'
+    }
   }
 ]
 

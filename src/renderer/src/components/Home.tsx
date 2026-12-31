@@ -1,8 +1,8 @@
 import { useEffect, useState, type DragEvent } from 'react'
-import { PRESETS } from '../../../shared/styles'
-import type { Engine, Language, OpenedVideo, ProjectSummary, PublicSettings, SpokenLanguage } from '../../../shared/types'
+import type { Engine, Language, OpenedVideo, ProjectSummary, PublicSettings, SpokenLanguage, TranscribeOptions } from '../../../shared/types'
 import type { Run } from '../App'
 import logo from '../assets/logo.png'
+import { allStyles, corrections } from '../prefs'
 import { formatTime } from '../time'
 
 interface Props {
@@ -11,6 +11,10 @@ interface Props {
   open: (id: string, warnings?: string[], fresh?: boolean) => Promise<void>
   onSettings: () => void
   onHelp: () => void
+  notify: (messages: string[]) => void
+  /** Videos soltados sobre el editor, que hay que abrir aquí. */
+  incoming: File[]
+  onIncoming: () => void
 }
 
 const LANGUAGES: { value: SpokenLanguage; name: string; help: string }[] = [
@@ -26,15 +30,18 @@ function downloadSize(language: SpokenLanguage, ready: SpokenLanguage[]): string
   return language === 'en' ? '480 MB' : '490 MB'
 }
 
-export function Home({ settings, run, open, onSettings, onHelp }: Props) {
-  const [video, setVideo] = useState<OpenedVideo | null>(null)
+export function Home({ settings, run, open, onSettings, onHelp, notify, incoming, onIncoming }: Props) {
+  const [videos, setVideos] = useState<OpenedVideo[]>([])
+  const video = videos[0]
+  const queued = videos.length > 1
+  const styles = allStyles()
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [dragging, setDragging] = useState(false)
   const [engine, setEngine] = useState<Engine>('local')
   const [language, setLanguage] = useState<SpokenLanguage>(() => (localStorage.getItem('language') as SpokenLanguage | null) ?? 'es')
   const [review, setReview] = useState(settings.hasAnthropicKey)
   const [translateTo, setTranslateTo] = useState<Language | ''>('')
-  const [style, setStyle] = useState(() => localStorage.getItem('style') ?? PRESETS[0].name)
+  const [style, setStyle] = useState(() => localStorage.getItem('style') ?? styles[0].name)
   const [glossary, setGlossary] = useState(() => localStorage.getItem('glossary') ?? '')
 
   useEffect(() => {
@@ -50,28 +57,77 @@ export function Home({ settings, run, open, onSettings, onHelp }: Props) {
     setProjects(await window.api.listProjects())
   }
 
-  const choose = async (get: () => Promise<OpenedVideo | null>) => {
+  const choose = async (get: () => Promise<OpenedVideo[]>) => {
     const chosen = await run(get)
-    if (chosen) setVideo(chosen)
+    if (chosen?.length) setVideos(chosen)
   }
+
+  const openFiles = (files: File[]) =>
+    choose(async () => {
+      const opened: OpenedVideo[] = []
+      for (const file of files) opened.push(await window.api.openVideo(window.api.pathForFile(file)))
+      return opened
+    })
+
+  useEffect(() => {
+    if (!incoming.length) return
+    onIncoming()
+    void openFiles(incoming)
+  }, [incoming])
 
   const drop = (event: DragEvent) => {
     event.preventDefault()
     setDragging(false)
-    const file = event.dataTransfer.files[0]
-    if (file) void choose(() => window.api.openVideo(window.api.pathForFile(file)))
+    if (event.dataTransfer.files.length) void openFiles([...event.dataTransfer.files])
+  }
+
+  const options = (): TranscribeOptions => {
+    localStorage.setItem('glossary', glossary)
+    localStorage.setItem('style', style)
+    localStorage.setItem('language', language)
+    const chosen = styles.find((s) => s.name === style) ?? styles[0]
+    return { engine, language, review, translateTo: translateTo || null, style: chosen.style, glossary, corrections: corrections() }
   }
 
   const start = async () => {
     if (!video) return
     if (video.existingProjectId && !confirm('Este video ya tiene subtítulos. ¿Reemplazarlos?')) return
-    localStorage.setItem('glossary', glossary)
-    localStorage.setItem('style', style)
-    localStorage.setItem('language', language)
-    const result = await run(() =>
-      window.api.process(video, { engine, language, review, translateTo: translateTo || null, style, glossary })
-    )
+    const result = await run(() => window.api.process(video, options()))
     if (result) await open(result.project.id, result.warnings, true)
+  }
+
+  /** Varios videos, uno tras otro. Los que ya tenían subtítulos no se tocan. */
+  const startQueue = async () => {
+    const pending = videos.filter((v) => !v.existingProjectId && v.media.audioCodec)
+    const chosen = options()
+    const report = await run(async (label) => {
+      const notes: string[] = []
+      let done = 0
+      for (const [i, next] of pending.entries()) {
+        label(`Video ${i + 1} de ${pending.length}: ${next.name}`)
+        try {
+          const { warnings } = await window.api.process(next, chosen)
+          done++
+          notes.push(...warnings.map((w) => `${next.name}: ${w}`))
+          if (warnings.some((w) => w.startsWith('Se canceló'))) break
+        } catch (error) {
+          if ((error as Error).message === 'CANCELADO') break
+          notes.push(`${next.name}: ${(error as Error).message}`)
+        }
+      }
+      return [`Se subtitularon ${done} de ${pending.length} videos. Están en Recientes.`, ...notes]
+    })
+    setVideos([])
+    setProjects(await window.api.listProjects())
+    if (report) notify(report)
+  }
+
+  const importFile = async () => {
+    if (!video) return
+    if (video.existingProjectId && !confirm('Este video ya tiene subtítulos. ¿Reemplazarlos?')) return
+    const chosen = styles.find((s) => s.name === style) ?? styles[0]
+    const result = await run(() => window.api.importSubtitles(video, chosen.style))
+    if (result) await open(result.project.id, result.warnings)
   }
 
   return (
@@ -96,17 +152,25 @@ export function Home({ settings, run, open, onSettings, onHelp }: Props) {
 
       {!video ? (
         <>
-          <button className={`dropzone ${dragging ? 'dragging' : ''}`} onClick={() => void choose(() => window.api.chooseVideo())}>
+          <button className={`dropzone ${dragging ? 'dragging' : ''}`} onClick={() => void choose(() => window.api.chooseVideos())}>
             <strong>Arrastra un video aquí</strong>
-            <span>o haz clic para elegirlo</span>
+            <span>o haz clic para elegirlo. Puedes elegir varios.</span>
           </button>
           {projects.length > 0 && (
             <section className="recent">
               <h2>Recientes</h2>
               {projects.map((p) => (
                 <div key={p.id}>
-                  <button onClick={() => void open(p.id)} title={p.videoPath}>
-                    <span>{p.name}</span>
+                  <button className="open" onClick={() => void open(p.id)} title={p.videoPath}>
+                    {p.thumbnail ? <img src={p.thumbnail} alt="" /> : <span className="no-thumb">🎬</span>}
+                    <span className="info">
+                      <span>{p.name}</span>
+                      <small>
+                        {formatTime(p.duration).replace(/\.\d+$/, '')} · {p.lines} líneas
+                        {p.pending > 0 && <em> · {p.pending} por revisar</em>}
+                        {p.missing && <em> · el video se movió</em>}
+                      </small>
+                    </span>
                     <time>{new Date(p.updatedAt).toLocaleDateString('es')}</time>
                   </button>
                   <button aria-label={`Eliminar ${p.name}`} title="Eliminar sus subtítulos" onClick={() => void remove(p)}>
@@ -119,10 +183,30 @@ export function Home({ settings, run, open, onSettings, onHelp }: Props) {
         </>
       ) : (
         <section className="setup">
-          <h2>{video.name}</h2>
-          <p className="muted">
-            {formatTime(video.media.duration)} · {video.media.width}×{video.media.height}
-          </p>
+          {queued ? (
+            <>
+              <h2>{videos.length} videos</h2>
+              <ul className="queue">
+                {videos.map((v) => (
+                  <li key={v.videoPath}>
+                    {v.name}
+                    <small>
+                      {formatTime(v.media.duration)}
+                      {v.existingProjectId && ' · ya tiene subtítulos: se omite'}
+                      {!v.media.audioCodec && ' · no tiene audio: se omite'}
+                    </small>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <>
+              <h2>{video.name}</h2>
+              <p className="muted">
+                {formatTime(video.media.duration)} · {video.media.width}×{video.media.height}
+              </p>
+            </>
+          )}
 
           <fieldset>
             <legend>Idioma que se habla en el video</legend>
@@ -181,7 +265,7 @@ export function Home({ settings, run, open, onSettings, onHelp }: Props) {
           <label className="column">
             Estilo inicial
             <select value={style} onChange={(e) => setStyle(e.target.value)}>
-              {PRESETS.map((p) => (
+              {styles.map((p) => (
                 <option key={p.name}>{p.name}</option>
               ))}
             </select>
@@ -195,13 +279,24 @@ export function Home({ settings, run, open, onSettings, onHelp }: Props) {
           </label>
 
           <div className="actions">
-            <button onClick={() => setVideo(null)}>Volver</button>
-            {video.existingProjectId && <button onClick={() => void open(video.existingProjectId!)}>Abrir los anteriores</button>}
-            <button className="primary" onClick={() => void start()} disabled={!video.media.audioCodec}>
-              Subtitular
-            </button>
+            <button onClick={() => setVideos([])}>Volver</button>
+            {!queued && video.existingProjectId && <button onClick={() => void open(video.existingProjectId!)}>Abrir los anteriores</button>}
+            {queued ? (
+              <button className="primary" onClick={() => void startQueue()} disabled={videos.every((v) => v.existingProjectId || !v.media.audioCodec)}>
+                Subtitular todos
+              </button>
+            ) : (
+              <button className="primary" onClick={() => void start()} disabled={!video.media.audioCodec}>
+                Subtitular
+              </button>
+            )}
           </div>
-          {!video.media.audioCodec && <p className="muted">Este video no tiene audio.</p>}
+          {!queued && (
+            <button className="link" onClick={() => void importFile()}>
+              Ya tengo los subtítulos: importar un SRT o VTT
+            </button>
+          )}
+          {!queued && !video.media.audioCodec && <p className="muted">Este video no tiene audio.</p>}
         </section>
       )}
     </main>

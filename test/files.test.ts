@@ -18,7 +18,7 @@ vi.mock('../src/main/paths', () => ({
   cacheDir: () => join(dir, 'cache')
 }))
 
-const { burn, encodeFlac, probe } = await import('../src/main/ffmpeg')
+const { burn, encodeFlac, probe, thumbnail } = await import('../src/main/ffmpeg')
 const store = await import('../src/main/store')
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -46,7 +46,7 @@ describe('FFmpeg', () => {
     const out = join(dir, 'salida.mp4')
     writeFileSync(out, 'la exportación anterior')
     const abort = new AbortController()
-    const job = burn(await project(video, 'a'.repeat(16)), out, 'original', abort.signal, () => abort.abort(new Error('cancelado')))
+    const job = burn(await project(video, 'a'.repeat(16)), out, 'original', { signal: abort.signal, onProgress: () => abort.abort(new Error('cancelado')) })
     await expect(job).rejects.toThrow('cancelado')
     expect(readFileSync(out, 'utf8')).toBe('la exportación anterior')
     expect(readdirSync(dir).filter((n) => n.includes('parcial'))).toEqual([])
@@ -71,6 +71,48 @@ describe('FFmpeg', () => {
     const broken = join(dir, 'roto.mp4')
     writeFileSync(broken, 'no soy un video')
     await expect(probe(broken)).rejects.toThrow('dañado')
+  })
+})
+
+/** Duración de cada pista, en segundos. */
+const lengths = (path: string) =>
+  ['v', 'a'].map((kind) =>
+    Number(execFileSync(tool('ffprobe'), ['-v', 'error', '-select_streams', kind, '-show_entries', 'stream=duration', '-of', 'csv=p=0', path]))
+  )
+
+describe('recortes en la exportación', () => {
+  it('quita lo pedido y deja audio y video igual de largos', async () => {
+    const out = join(dir, 'recortado.mp4')
+    await burn(await project(video, 'a'.repeat(16)), out, 'original', { cuts: [{ start: 2, end: 5 }, { start: 10, end: 12 }] })
+    const [v, a] = lengths(out)
+    expect(v).toBeCloseTo(15, 1)
+    expect(Math.abs(v - a)).toBeLessThan(0.1)
+  }, 60000)
+
+  it('aguanta cientos de recortes sin que se separen', async () => {
+    const out = join(dir, 'muchos.mp4')
+    const cuts = Array.from({ length: 400 }, (_, i) => ({ start: i * 0.05 + 0.011, end: i * 0.05 + 0.033 }))
+    await burn(await project(video, 'a'.repeat(16)), out, 'original', { cuts })
+    const [v, a] = lengths(out)
+    expect(v).toBeLessThan(16)
+    expect(v).toBeGreaterThan(8)
+    expect(Math.abs(v - a)).toBeLessThan(0.15)
+  }, 90000)
+
+  it('exporta un clip con sus propios recortes', async () => {
+    const out = join(dir, 'clip.mp4')
+    const whole = await project(video, 'a'.repeat(16))
+    const clip = { ...whole, media: { ...whole.media, duration: 6 } }
+    await burn(clip, out, 'original', { start: 8, cuts: [{ start: 1, end: 2 }] })
+    const [v, a] = lengths(out)
+    expect(v).toBeCloseTo(5, 1)
+    expect(Math.abs(v - a)).toBeLessThan(0.1)
+  }, 60000)
+
+  it('saca la miniatura', async () => {
+    const out = join(dir, 'mini.jpg')
+    await thumbnail(video, out, 20)
+    expect(statSync(out).size).toBeGreaterThan(300)
   })
 })
 

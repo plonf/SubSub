@@ -26,7 +26,13 @@ export interface Cue {
 export type Position = 'bottom' | 'middle' | 'top'
 export type Transition = 'none' | 'fade' | 'pop' | 'slide'
 
+/** Cómo se animan las palabras mientras se dicen. */
+export type Animation = 'none' | 'highlight' | 'karaoke' | 'reveal' | 'bounce'
+
 export interface SubtitleStyle {
+  animation: Animation
+  /** Color de la palabra que suena y de las palabras clave. */
+  highlightColor: string
   fontFamily: string
   /** Tamaño en píxeles sobre un video cuyo lado corto mide 1080. */
   fontSize: number
@@ -62,6 +68,8 @@ export interface MediaInfo {
   height: number
   videoCodec: string
   audioCodec: string | null
+  /** Cuadros por segundo, como fracción ("30000/1001"). */
+  frameRate?: string
 }
 
 export interface Project {
@@ -77,6 +85,29 @@ export interface Project {
   translationLanguage: Language | null
   /** Idioma hablado que se indicó al transcribir. */
   language?: SpokenLanguage
+  /** Palabras que siempre se resaltan, separadas por comas. */
+  keywords?: string
+  cuts?: CutSettings
+}
+
+/** Qué se quita del video al exportar. */
+export interface CutSettings {
+  silences: boolean
+  fillers: boolean
+  /** Pausa mínima, en segundos, para recortarla. */
+  minSilence: number
+}
+
+/** Tramo del video, en segundos. */
+export interface Span {
+  start: number
+  end: number
+}
+
+/** Una corrección que la persona pidió recordar. */
+export interface Correction {
+  from: string
+  to: string
 }
 
 export type Engine = 'local' | 'elevenlabs'
@@ -86,10 +117,11 @@ export interface TranscribeOptions {
   language: SpokenLanguage
   review: boolean
   translateTo: Language | null
-  /** Nombre del estilo inicial: decide también el largo de las líneas. */
-  style: string
+  /** Estilo inicial: decide también el largo de las líneas. */
+  style: SubtitleStyle
   /** Nombres propios y términos que deben escribirse así. */
   glossary: string
+  corrections?: Correction[]
 }
 
 export type LlmModel = 'claude-opus-5-6' | 'claude-sonnet-5-6' | 'claude-haiku-5-5'
@@ -100,6 +132,7 @@ export interface PublicSettings {
   llmModel: LlmModel
   /** Idiomas cuyos modelos de voz ya están descargados. */
   readyLanguages: SpokenLanguage[]
+  version: string
 }
 
 export interface SettingsUpdate {
@@ -133,6 +166,14 @@ export interface ProjectSummary {
   name: string
   videoPath: string
   updatedAt: number
+  duration: number
+  lines: number
+  /** Líneas con dudas sin confirmar. */
+  pending: number
+  /** Miniatura como data URL. */
+  thumbnail?: string
+  /** El video ya no está donde estaba. */
+  missing: boolean
 }
 
 export interface LoadedProject {
@@ -147,9 +188,29 @@ export type ExportKind = 'video' | 'srt' | 'vtt' | 'ass' | 'txt' | 'plain'
 export type Resolution = 'original' | '1080' | '720'
 
 export interface ExportRequest {
-  kind: ExportKind
+  kinds: ExportKind[]
+  /** Versiones de idioma a exportar. */
+  versions: Display[]
   resolution: Resolution
+  /** Aplicar los recortes configurados en el proyecto. */
+  cut: boolean
   project: Project
+}
+
+export interface Clip extends Span {
+  title: string
+  reason?: string
+}
+
+export interface PublishTexts {
+  titles: string[]
+  description: string
+  hashtags: string[]
+  chapters: { time: string; title: string }[]
+}
+
+export interface Update {
+  version: string
 }
 
 export const PEAK_SECONDS = 0.02
@@ -157,7 +218,6 @@ export const PEAK_SECONDS = 0.02
 export interface Api {
   getSettings(): Promise<PublicSettings>
   saveSettings(update: SettingsUpdate): Promise<PublicSettings>
-  chooseVideo(): Promise<OpenedVideo | null>
   openVideo(path: string): Promise<OpenedVideo>
   pathForFile(file: File): string
   process(video: OpenedVideo, options: TranscribeOptions): Promise<ProcessResult>
@@ -169,6 +229,14 @@ export interface Api {
   saveProjectNow(project: Project): void
   deleteProject(id: string): Promise<void>
   export(request: ExportRequest): Promise<string | null>
+  exportClips(project: Project, clips: Clip[], resolution: Resolution, cut: boolean): Promise<string | null>
+  /** Crea un proyecto a partir de un SRT o VTT ya hecho. */
+  importSubtitles(video: OpenedVideo, style: SubtitleStyle): Promise<ProcessResult | null>
+  publishTexts(project: Project): Promise<PublishTexts>
+  suggestClips(project: Project): Promise<Clip[]>
+  chooseVideos(): Promise<OpenedVideo[]>
+  checkUpdate(): Promise<Update | null>
+  installUpdate(): Promise<void>
   cancel(): Promise<void>
   showInFolder(path: string): Promise<void>
   onProgress(listener: (progress: Progress) => void): () => void

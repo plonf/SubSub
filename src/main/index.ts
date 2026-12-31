@@ -1,16 +1,19 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell } from 'electron'
-import { stat, writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { toAss } from '../shared/ass'
-import { toPlainText, toSrt, toTimedText, toVtt } from '../shared/srt'
-import type { ExportRequest, Language, OpenedVideo, Progress, Project, TranscribeOptions } from '../shared/types'
+import { findCuts, retimed, slice, stripFillers } from '../shared/cuts'
+import { parseSubtitles, toPlainText, toSrt, toTimedText, toVtt } from '../shared/srt'
+import type { Clip, ExportRequest, Language, OpenedVideo, Progress, Project, Resolution, SubtitleStyle, TranscribeOptions } from '../shared/types'
 import { burn, playable, probe } from './ffmpeg'
-import { processVideo, translate } from './pipeline'
+import { publishTexts, suggestClips, type LlmContext } from './llm'
+import { addThumbnail, importProject, processVideo, translate } from './pipeline'
 import { handleProtocol, ORIGIN, registerMedia, registerScheme } from './protocol'
 import { selfTest } from './selftest'
 import { publicSettings, saveSettings, secrets } from './settings'
 import * as store from './store'
+import * as updater from './updater'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const VIDEO_EXTENSIONS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mts', 'm2ts', 'wmv', 'flv', 'mpg', 'mpeg']
@@ -104,38 +107,180 @@ async function sameFile(a: string, b: string): Promise<boolean> {
   return fold(a) === fold(b)
 }
 
-async function exportProject({ kind, resolution, project }: ExportRequest): Promise<string | null> {
-  const stem = basename(project.videoPath, extname(project.videoPath))
-  const extension = kind === 'video' ? 'mp4' : kind === 'plain' ? 'txt' : kind
-  const suffix = kind === 'video' ? ' (subtitulado)' : ''
-  const chosen = await dialog.showSaveDialog(window!, {
-    defaultPath: join(dirname(project.videoPath), `${stem}${suffix}.${extension}`),
-    filters: [{ name: extension.toUpperCase(), extensions: [extension] }]
-  })
-  if (chosen.canceled || !chosen.filePath) return null
-  const out = chosen.filePath
-  if (await sameFile(out, project.videoPath)) throw new Error('Elige otro nombre para no sobrescribir el video original.')
+const VERSION_NAME = { original: 'original', translation: 'traducción', bilingual: 'bilingüe' }
 
-  if (kind === 'video') {
-    await exclusive(async (signal) => {
-      report({ stage: 'Exportando el video', value: 0 })
-      await burn(project, out, resolution, signal, (value) => report({ stage: 'Exportando el video', value }))
+/** Un nombre que no pise ningún archivo que ya esté en la carpeta. */
+async function free(dir: string, name: string): Promise<string> {
+  const extension = extname(name)
+  const stem = name.slice(0, -extension.length)
+  let path = join(dir, name)
+  for (let n = 2; await stat(path).catch(() => null); n++) path = join(dir, `${stem} (${n})${extension}`)
+  return path
+}
+
+async function chooseFolder(near: string): Promise<string | null> {
+  const chosen = await dialog.showOpenDialog(window!, {
+    title: 'Carpeta donde guardar',
+    buttonLabel: 'Guardar aquí',
+    defaultPath: dirname(near),
+    properties: ['openDirectory', 'createDirectory']
+  })
+  return chosen.canceled ? null : chosen.filePaths[0]
+}
+
+async function cutsFor(project: Project, cut: boolean) {
+  return cut ? findCuts(project, (await store.loadProject(project.id)).peaks) : []
+}
+
+/** Devuelve el archivo creado o, si son varios, el primero. */
+async function exportProject({ kinds, versions, resolution, cut, project }: ExportRequest): Promise<string | null> {
+  const stem = basename(project.videoPath, extname(project.videoPath))
+  const outputs = versions.flatMap((display) =>
+    kinds.map((kind) => {
+      const extension = kind === 'video' ? 'mp4' : kind === 'plain' ? 'txt' : kind
+      const tags = [
+        versions.length > 1 ? VERSION_NAME[display] : '',
+        kind === 'video' ? 'subtitulado' : '',
+        kind === 'plain' && kinds.includes('txt') ? 'solo texto' : ''
+      ]
+      const name = `${stem}${tags.filter(Boolean).map((t) => ` (${t})`).join('')}.${extension}`
+      return { kind, extension, name, project: { ...project, display } }
     })
-    announce('El video subtitulado ya está listo.')
+  )
+  if (!outputs.length) return null
+
+  let paths: string[]
+  if (outputs.length === 1) {
+    const [only] = outputs
+    const chosen = await dialog.showSaveDialog(window!, {
+      defaultPath: join(dirname(project.videoPath), only.name),
+      filters: [{ name: only.extension.toUpperCase(), extensions: [only.extension] }]
+    })
+    if (chosen.canceled || !chosen.filePath) return null
+    if (await sameFile(chosen.filePath, project.videoPath)) throw new Error('Elige otro nombre para no sobrescribir el video original.')
+    paths = [chosen.filePath]
   } else {
-    const text = { srt: toSrt, vtt: toVtt, ass: toAss, txt: toTimedText, plain: toPlainText }[kind](project)
-    await writeFile(out, text, 'utf8')
+    const dir = await chooseFolder(project.videoPath)
+    if (!dir) return null
+    paths = []
+    for (const output of outputs) paths.push(await free(dir, output.name))
   }
-  return out
+
+  const cuts = await cutsFor(project, cut)
+  const videos = outputs.filter((o) => o.kind === 'video').length
+  await exclusive(async (signal) => {
+    let video = 0
+    for (const [i, output] of outputs.entries()) {
+      const { kind } = output
+      const source = cut ? stripFillers(output.project) : output.project
+      if (kind === 'video') {
+        const stage = videos > 1 ? `Exportando video ${++video} de ${videos}` : 'Exportando el video'
+        report({ stage, value: 0 })
+        await burn(source, paths[i], resolution, { cuts, signal, onProgress: (value) => report({ stage, value }) })
+      } else {
+        const write = { srt: toSrt, vtt: toVtt, ass: toAss, txt: toTimedText, plain: toPlainText }[kind]
+        await writeFile(paths[i], write(cuts.length ? retimed(source, cuts) : source), 'utf8')
+      }
+    }
+  })
+  if (videos) announce(videos > 1 ? 'Los videos subtitulados ya están listos.' : 'El video subtitulado ya está listo.')
+  return paths[0]
+}
+
+async function exportClips(project: Project, clips: Clip[], resolution: Resolution, cut: boolean): Promise<string | null> {
+  const dir = await chooseFolder(project.videoPath)
+  if (!dir || !clips.length) return null
+  const stem = basename(project.videoPath, extname(project.videoPath))
+  const cuts = await cutsFor(project, cut)
+  let first = ''
+  await exclusive(async (signal) => {
+    for (const [i, clip] of clips.entries()) {
+      const title = clip.title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 60) || `clip ${i + 1}`
+      const path = await free(dir, `${stem} - ${title}.mp4`)
+      const stage = `Exportando clip ${i + 1} de ${clips.length}`
+      report({ stage, value: 0 })
+      const part = slice(cut ? stripFillers(project) : project, clip)
+      // Los recortes del video completo, contados desde el comienzo del clip.
+      const inside = cuts
+        .filter((c) => c.end > clip.start && c.start < clip.end)
+        .map((c) => ({ start: Math.max(0, c.start - clip.start), end: Math.min(clip.end, c.end) - clip.start }))
+      await burn(part, path, resolution, { start: clip.start, cuts: inside, signal, onProgress: (value) => report({ stage, value }) })
+      first ||= path
+    }
+  })
+  announce('Los clips ya están listos.')
+  return first
+}
+
+/** Consultas a Claude que no cambian el proyecto. */
+function askClaude<T>(stage: string, project: Project, work: (context: LlmContext) => Promise<T>): Promise<T> {
+  return exclusive(async (signal) => {
+    const settings = await secrets()
+    if (!settings.anthropicKey) throw new Error('Para esto agrega tu clave de Anthropic en Ajustes.')
+    report({ stage, value: null })
+    return work({ key: settings.anthropicKey, model: settings.llmModel, glossary: '', language: project.language, signal })
+  })
+}
+
+async function importSubtitles(video: OpenedVideo, style: SubtitleStyle) {
+  const chosen = await dialog.showOpenDialog(window!, {
+    title: 'Elige el archivo de subtítulos',
+    defaultPath: dirname(video.videoPath),
+    properties: ['openFile'],
+    filters: [{ name: 'Subtítulos', extensions: ['srt', 'vtt'] }]
+  })
+  if (chosen.canceled) return null
+  const bytes = await readFile(chosen.filePaths[0])
+  // Muchos SRT antiguos no vienen en UTF-8.
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    text = new TextDecoder('windows-1252').decode(bytes)
+  }
+  return exclusive((signal) => importProject(video, parseSubtitles(text), style, signal, report))
+}
+
+async function chooseVideos(): Promise<OpenedVideo[]> {
+  const chosen = await dialog.showOpenDialog(window!, {
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Videos', extensions: VIDEO_EXTENSIONS }]
+  })
+  if (chosen.canceled) return []
+  const results = await Promise.allSettled(chosen.filePaths.map(openVideo))
+  const opened = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+  const failed = results.find((r) => r.status === 'rejected')
+  if (!opened.length && failed) throw failed.reason
+  return opened
+}
+
+/** Los proyectos de versiones anteriores no tenían miniatura. */
+async function listProjects() {
+  const projects = await store.listProjects()
+  const bare = projects.filter((p) => !p.thumbnail && !p.missing).slice(0, 12)
+  if (!bare.length) return projects
+  for (const { id } of bare) await addThumbnail((await store.loadProject(id)).project)
+  return store.listProjects()
+}
+
+async function installUpdate(): Promise<void> {
+  if (job) throw new Error('Espera a que termine el trabajo en curso.')
+  await exclusive(async (signal) => {
+    const manifest = await updater.checkForUpdate()
+    if (!manifest) return
+    const stage = `Descargando la versión ${manifest.version}`
+    const file = await updater.downloadUpdate(manifest, signal, (value) => report({ stage, value }))
+    report({ stage: 'Instalando', value: null })
+    // Se instala cuando el trabajo ya terminó, para que cerrar no pregunte nada.
+    setImmediate(() => void updater.installUpdate(file).catch((e) => dialog.showErrorBox('No se pudo actualizar', e.message)))
+  })
 }
 
 function registerIpc(): void {
   ipcMain.handle('settings:get', () => publicSettings())
   ipcMain.handle('settings:save', (_e, update) => saveSettings(update))
-  ipcMain.handle('video:choose', async () => {
-    const path = await chooseVideoPath()
-    return path ? openVideo(path) : null
-  })
+  ipcMain.handle('video:choose', () => chooseVideos())
+  ipcMain.handle('video:import', (_e, video: OpenedVideo, style: SubtitleStyle) => importSubtitles(video, style))
   ipcMain.handle('video:open', (_e, path: string) => openVideo(path))
   ipcMain.handle('video:process', async (_e, video: OpenedVideo, options: TranscribeOptions) => {
     const result = await exclusive((signal) => processVideo(video, options, signal, report))
@@ -158,7 +303,7 @@ function registerIpc(): void {
       return { project, warnings: warning ? [warning] : [] }
     })
   )
-  ipcMain.handle('project:list', () => store.listProjects())
+  ipcMain.handle('project:list', () => listProjects())
   ipcMain.handle('project:load', (_e, id: string) =>
     exclusive(async (signal) => {
       const { project, peaks } = await store.loadProject(id)
@@ -178,6 +323,20 @@ function registerIpc(): void {
   })
   ipcMain.handle('project:delete', (_e, id: string) => store.deleteProject(id))
   ipcMain.handle('project:export', (_e, request: ExportRequest) => exportProject(request))
+  ipcMain.handle('project:export-clips', (_e, project: Project, clips: Clip[], resolution: Resolution, cut: boolean) =>
+    exportClips(project, clips, resolution, cut)
+  )
+  ipcMain.handle('project:publish', (_e, project: Project) =>
+    askClaude('Escribiendo los textos', project, (context) => publishTexts(project.cues, context))
+  )
+  ipcMain.handle('project:clips', (_e, project: Project) =>
+    askClaude('Buscando los mejores momentos', project, (context) => suggestClips(project.cues, context))
+  )
+  ipcMain.handle('update:check', async () => {
+    const manifest = await updater.checkForUpdate()
+    return manifest && { version: manifest.version }
+  })
+  ipcMain.handle('update:install', () => installUpdate())
   ipcMain.handle('job:cancel', () => job?.abort())
   ipcMain.handle('shell:show', (_e, path: string) => shell.showItemInFolder(path))
 }
@@ -214,10 +373,27 @@ function createWindow(): void {
   void window.loadURL(dev ?? `${ORIGIN}/index.html`)
 }
 
-const selfTestArg = process.argv.find((a) => a.startsWith('--self-test='))
+const argument = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
+const selfTestArg = argument('self-test')
+// Las compilaciones automáticas comprueban con esto que la app se actualiza.
+const updateLog = argument('self-update')
+
+async function selfUpdate(log: string): Promise<void> {
+  try {
+    const manifest = await updater.checkForUpdate()
+    if (!manifest) throw new Error(`No hay versión posterior a ${app.getVersion()}.`)
+    const file = await updater.downloadUpdate(manifest)
+    await writeFile(log, `Actualizando de ${app.getVersion()} a ${manifest.version}`)
+    await updater.installUpdate(file)
+  } catch (error) {
+    await writeFile(log, `ACTUALIZACIÓN FALLIDA: ${error instanceof Error ? error.stack : error}`)
+    app.exit(1)
+  }
+}
 
 // Una sola copia abierta: dos a la vez se pisarían los proyectos y las descargas.
-if (!selfTestArg && !app.requestSingleInstanceLock()) app.exit(0)
+const automated = selfTestArg || updateLog
+if (!automated && !app.requestSingleInstanceLock()) app.exit(0)
 app.on('second-instance', () => {
   if (window?.isMinimized()) window.restore()
   window?.focus()
@@ -225,7 +401,8 @@ app.on('second-instance', () => {
 
 app.whenReady().then(async () => {
   app.setAppUserModelId('com.plonf.subsub')
-  if (selfTestArg) return selfTest(resolve(selfTestArg.slice('--self-test='.length)))
+  if (selfTestArg) return selfTest(resolve(selfTestArg))
+  if (updateLog) return selfUpdate(resolve(updateLog))
   void store.trimCache().catch(() => {})
   handleProtocol(join(here, '../renderer'))
   registerIpc()

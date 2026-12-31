@@ -1,5 +1,6 @@
 import { round } from '../../shared/segment'
 import type { Cue, Word } from '../../shared/types'
+import { timedWords, tokens } from '../../shared/timing'
 
 let counter = 0
 export const newId = () => `n${Date.now().toString(36)}${(counter++).toString(36)}`
@@ -22,6 +23,44 @@ function nearestSpace(text: string, at: number): number | null {
   return spaces.length ? spaces.reduce((best, i) => (Math.abs(i - at) < Math.abs(best - at) ? i : best)) : null
 }
 
+const SENTENCE = /[.!?…]["»”)]?$/
+
+/** Parte una línea en trozos de `max` palabras como mucho, prefiriendo cortar en la puntuación. */
+function chunk(cue: Cue, max: number): Cue[] {
+  const words = tokens(cue.text)
+  if (words.length <= max) return [cue]
+  let take = max
+  for (let i = max; i > Math.ceil(max / 2); i--) {
+    if (/[.,;:!?…]$/.test(words[i - 1])) {
+      take = i
+      break
+    }
+  }
+  const at = words.slice(0, take).join(' ').length
+  const parts = splitCue({ ...cue, text: words.join(' ') }, at)
+  return parts ? [parts[0], ...chunk(parts[1], max)] : [cue]
+}
+
+/**
+ * Vuelve a repartir las líneas: primero une las que son parte de la misma frase
+ * y luego las parte según las palabras por línea o lo que quepa en pantalla.
+ */
+export function redistribute(cues: Cue[], maxWords: number | null, tooLong: (cue: Cue) => boolean): Cue[] {
+  const joined: Cue[] = []
+  for (const cue of cues) {
+    const last = joined[joined.length - 1]
+    if (last && cue.start - last.end < 0.3 && !SENTENCE.test(last.text) && cue.end - last.start <= 6.5) {
+      const both = mergeCues(last, cue)
+      if (!tooLong(both)) {
+        joined[joined.length - 1] = both
+        continue
+      }
+    }
+    joined.push(cue)
+  }
+  return maxWords ? joined.flatMap((c) => chunk(c, maxWords)) : splitLong(joined, tooLong)
+}
+
 /** Parte en dos, las veces que haga falta, las líneas que no caben en dos renglones. */
 export function splitLong(cues: Cue[], tooLong: (cue: Cue) => boolean): Cue[] {
   return cues.flatMap((cue) => {
@@ -42,10 +81,8 @@ export function splitCue(cue: Cue, at: number | null): [Cue, Cue] | null {
   const [a, b] = usable ? [cue.text.slice(0, at!).trim(), cue.text.slice(at!).trim()] : splitText(cue.text, 0.5)
   const ratio = a.length / (a.length + b.length)
 
-  // Si el texto sigue coincidiendo con las palabras oídas, se corta justo entre ellas.
-  const heard = a.split(/\s+/).length
-  const matches = cue.words.length === total && heard < total
-  const cut = matches ? cue.words[heard].start : cue.start + (cue.end - cue.start) * ratio
+  // Se corta justo cuando empieza a oírse la primera palabra de la segunda parte.
+  const cut = timedWords(cue)[tokens(a).length]?.start ?? cue.start + (cue.end - cue.start) * ratio
   const middle = round(Math.max(cue.start + 0.1, Math.min(cue.end - 0.1, cut)))
   const words: [Word[], Word[]] = [
     cue.words.filter((w) => w.start < middle),

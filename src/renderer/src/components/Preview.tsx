@@ -1,7 +1,9 @@
 import JASSUB from 'jassub'
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { FONTS } from '../../../shared/styles'
+import type { MediaInfo, SubtitleStyle } from '../../../shared/types'
 import { formatTime } from '../time'
+import { ZONES, type Zone } from '../zones'
 
 interface Props {
   videoRef: RefObject<HTMLVideoElement | null>
@@ -14,6 +16,9 @@ interface Props {
   onSeek: (time: number) => void
   onPlaying: (playing: boolean) => void
   onError: () => void
+  media: MediaInfo
+  style: SubtitleStyle
+  onMargin: (margin: number) => void
 }
 
 const fontUrl = (file: string) => new URL(`/fonts/${file}`, 'app://subsub').href
@@ -29,7 +34,27 @@ async function repaint(instance: JASSUB, video: HTMLVideoElement) {
 }
 
 /** Video con los subtítulos dibujados por libass, el mismo motor que usa la exportación. */
-export function Preview({ videoRef, videoUrl, ass, time, duration, playing, onToggle, onSeek, onPlaying, onError }: Props) {
+export function Preview(props: Props) {
+  const { videoRef, videoUrl, ass, time, duration, playing, onToggle, onSeek, onPlaying, onError, media, style, onMargin } = props
+  const [zone, setZone] = useState<Zone | ''>(() => (localStorage.getItem('zone') as Zone | null) ?? '')
+  const stage = useRef<HTMLDivElement>(null)
+  /** Dónde queda el video dentro del recuadro negro. */
+  const [frame, setFrame] = useState({ left: 0, top: 0, width: 0, height: 0 })
+  useEffect(() => {
+    const el = stage.current!
+    const update = () => {
+      const scale = Math.min(el.clientWidth / media.width, el.clientHeight / media.height)
+      const width = media.width * scale
+      const height = media.height * scale
+      setFrame({ left: (el.clientWidth - width) / 2, top: (el.clientHeight - height) / 2, width, height })
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [media])
+  const area = zone ? ZONES[zone] : null
+  const covered = area && style.position !== 'middle' && style.margin < area[style.position]
   const renderer = useRef<JASSUB | null>(null)
   const track = useRef(ass)
   track.current = ass
@@ -72,7 +97,7 @@ export function Preview({ videoRef, videoUrl, ass, time, duration, playing, onTo
 
   return (
     <div className="preview">
-      <div className="stage">
+      <div className="stage" ref={stage}>
         <video
           ref={videoRef}
           src={videoUrl}
@@ -82,6 +107,20 @@ export function Preview({ videoRef, videoUrl, ass, time, duration, playing, onTo
           onPause={() => onPlaying(false)}
           onError={onError}
         />
+        {area && (
+          <div className="zones" style={frame} aria-hidden>
+            <i style={{ top: 0, left: 0, right: 0, height: `${area.top}%` }} />
+            <i style={{ bottom: 0, left: 0, right: 0, height: `${area.bottom}%` }} />
+            <i style={{ top: `${area.top}%`, bottom: `${area.bottom}%`, left: 0, width: `${area.left}%` }} />
+            <i style={{ top: `${area.top}%`, bottom: `${area.bottom}%`, right: 0, width: `${area.right}%` }} />
+          </div>
+        )}
+        {covered && (
+          <div className="covered">
+            {zone} taparía el subtítulo.
+            <button onClick={() => onMargin(area[style.position as 'top' | 'bottom'] + 1)}>Moverlo</button>
+          </div>
+        )}
       </div>
       <div className="transport">
         <button onClick={onToggle} aria-label={playing ? 'Pausar' : 'Reproducir'}>
@@ -91,6 +130,20 @@ export function Preview({ videoRef, videoUrl, ass, time, duration, playing, onTo
         <span>
           {formatTime(time)} / {formatTime(duration)}
         </span>
+        <select
+          aria-label="Zonas seguras"
+          title="Muestra lo que tapan los botones de cada red (aproximado)"
+          value={zone}
+          onChange={(e) => {
+            setZone(e.target.value as Zone | '')
+            localStorage.setItem('zone', e.target.value)
+          }}
+        >
+          <option value="">Sin zonas</option>
+          {Object.keys(ZONES).map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
         <select
           aria-label="Velocidad"
           title="Velocidad de reproducción"

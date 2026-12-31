@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DEFAULT_STYLE } from '../shared/styles'
 import type { Project, ProjectSummary } from '../shared/types'
 import { cacheDir, projectsDir } from './paths'
 
@@ -41,10 +42,12 @@ export const savePeaks = (id: string, peaks: number[]) => writeSafely(fileFor(id
 export async function loadProject(id: string): Promise<{ project: Project; peaks: number[] }> {
   const project = JSON.parse(await readFile(fileFor(id), 'utf8')) as Project
   const peaks = await readFile(fileFor(id, '.peaks'), 'utf8').then(JSON.parse, () => [])
+  // Proyectos hechos con una versión anterior no tienen las opciones nuevas.
+  project.style = { ...DEFAULT_STYLE, ...project.style }
   return { project, peaks }
 }
 
-export async function listProjects(): Promise<ProjectSummary[]> {
+async function readProjects(): Promise<Project[]> {
   const names = await readdir(projectsDir()).catch(() => [] as string[])
   const projects = await Promise.all(
     names
@@ -55,10 +58,28 @@ export async function listProjects(): Promise<ProjectSummary[]> {
           .catch(() => null)
       )
   )
-  return projects
-    .filter((p): p is Project => !!p)
-    .map(({ id, name, videoPath, updatedAt }) => ({ id, name, videoPath, updatedAt }))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+  return projects.filter((p): p is Project => !!p).sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+export const thumbnailFile = (id: string) => fileFor(id, '.jpg')
+
+export async function listProjects(): Promise<ProjectSummary[]> {
+  return Promise.all(
+    (await readProjects()).map(async (p) => {
+      const image = await readFile(thumbnailFile(p.id)).catch(() => null)
+      return {
+        id: p.id,
+        name: p.name,
+        videoPath: p.videoPath,
+        updatedAt: p.updatedAt,
+        duration: p.media.duration,
+        lines: p.cues.length,
+        pending: p.cues.filter((c) => c.doubts.length && !c.confirmed).length,
+        thumbnail: image ? `data:image/jpeg;base64,${image.toString('base64')}` : undefined,
+        missing: !(await stat(p.videoPath).catch(() => null))
+      }
+    })
+  )
 }
 
 /**
@@ -66,7 +87,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
  * el de otro video que antes estuvo en esa misma ruta y luego se movió.
  */
 export async function idFor(videoPath: string): Promise<string> {
-  const projects = await listProjects()
+  const projects = await readProjects()
   const own = projects.find((p) => p.videoPath === videoPath)
   if (own) return own.id
   let id = hash(videoPath)
@@ -77,6 +98,7 @@ export async function idFor(videoPath: string): Promise<string> {
 export async function deleteProject(id: string): Promise<void> {
   await rm(fileFor(id), { force: true })
   await rm(fileFor(id, '.peaks'), { force: true })
+  await rm(thumbnailFile(id), { force: true })
   const copies = await readdir(cacheDir()).catch(() => [] as string[])
   await Promise.all(copies.filter((n) => n.startsWith(`${id}-`)).map((n) => rm(join(cacheDir(), n), { force: true })))
 }

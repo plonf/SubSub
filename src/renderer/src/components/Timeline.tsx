@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { PEAK_SECONDS, type Cue } from '../../../shared/types'
+import { PEAK_SECONDS, type Cue, type Span } from '../../../shared/types'
 import { retime } from '../edit'
 import { formatTime } from '../time'
 
@@ -13,11 +13,15 @@ interface Props {
   onSelect: (id: string) => void
   onSeek: (time: number) => void
   onChange: (cue: Cue) => void
+  cuts: Span[]
 }
 
 const HEIGHT = 96
 
-export function Timeline({ cues, peaks, duration, time, playing, selected, onSelect, onSeek, onChange }: Props) {
+/** A esta distancia, en píxeles, un borde se pega al punto cercano. */
+const SNAP = 8
+
+export function Timeline({ cues, peaks, duration, time, playing, selected, onSelect, onSeek, onChange, cuts }: Props) {
   const scroller = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const [zoom, setZoom] = useState(80)
@@ -36,6 +40,31 @@ export function Timeline({ cues, peaks, duration, time, playing, selected, onSel
       el.removeEventListener('scroll', update)
     }
   }, [])
+
+  // Ctrl + rueda acerca o aleja.
+  useEffect(() => {
+    const el = scroller.current!
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      setZoom((z) => Math.max(15, Math.min(300, z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))))
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
+
+  /** Arrastrar por la línea de tiempo mueve el video. */
+  const scrub = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const left = () => scroller.current!.getBoundingClientRect().left - scroller.current!.scrollLeft
+    const move = (e: PointerEvent) => onSeek((e.clientX - left()) / zoom)
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    onSeek((event.clientX - left()) / zoom)
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
 
   // Mantiene a la vista el punto de reproducción.
   useEffect(() => {
@@ -82,10 +111,12 @@ export function Timeline({ cues, peaks, duration, time, playing, selected, onSel
     const min = cues[index - 1]?.end ?? 0
     const max = cues[index + 1]?.start ?? duration
     let next = cue
+    const playhead = time
+    const snap = (t: number) => [min, max, playhead].find((p) => Math.abs(p - t) * zoom < SNAP) ?? t
     const move = (e: PointerEvent) => {
       const delta = (e.clientX - origin) / zoom
-      if (mode === 'start') next = retime(cue, Math.max(min, cue.start + delta), cue.end, duration)
-      else if (mode === 'end') next = retime(cue, cue.start, Math.min(max, cue.end + delta), duration)
+      if (mode === 'start') next = retime(cue, Math.max(min, snap(cue.start + delta)), cue.end, duration)
+      else if (mode === 'end') next = retime(cue, cue.start, Math.min(max, snap(cue.end + delta)), duration)
       else {
         const length = cue.end - cue.start
         const start = Math.max(min, Math.min(cue.start + delta, Math.max(min, max - length)))
@@ -116,9 +147,12 @@ export function Timeline({ cues, peaks, duration, time, playing, selected, onSel
         <div
           className="track"
           style={{ width: duration * zoom, height: HEIGHT }}
-          onPointerDown={(e) => onSeek((e.clientX - e.currentTarget.getBoundingClientRect().left) / zoom)}
+          onPointerDown={scrub}
         >
           <canvas ref={canvas} style={{ left: view.left, width: view.width, height: HEIGHT }} />
+          {cuts.map((c) => (
+            <div key={c.start} className="cut" style={{ left: c.start * zoom, width: (c.end - c.start) * zoom }} />
+          ))}
           {visible.map((c) => {
             const cue = drag?.id === c.id ? drag : c
             return (

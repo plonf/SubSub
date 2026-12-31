@@ -3,7 +3,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFil
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { toAss } from '../shared/ass'
-import { PEAK_SECONDS, type MediaInfo, type Project, type Resolution } from '../shared/types'
+import { PEAK_SECONDS, type MediaInfo, type Project, type Resolution, type Span } from '../shared/types'
 import { binary, cacheDir, fontsDir } from './paths'
 
 export const SAMPLE_RATE = 16000
@@ -47,6 +47,12 @@ export const discard = (path: string) => rm(path, { recursive: true, force: true
 
 const DAMAGED = 'No se pudo leer el archivo: está dañado o no es un video.'
 
+/** "30000/1001" → 29.97 */
+function rateOf(fraction = ''): number {
+  const [num, den = 1] = fraction.split('/').map(Number)
+  return num / den || 0
+}
+
 export async function probe(path: string): Promise<MediaInfo> {
   const json = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', path]).then(
     JSON.parse,
@@ -60,6 +66,7 @@ export async function probe(path: string): Promise<MediaInfo> {
   const video = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)
   if (!video) throw new Error('El archivo no tiene video.')
   const audio = streams.find((s) => s.codec_type === 'audio')
+  const frameRate = [video.avg_frame_rate, video.r_frame_rate].find((r) => rateOf(r) > 1 && rateOf(r) <= 240)
   const rotation = Number(video.side_data_list?.find((d: any) => d.rotation != null)?.rotation ?? video.tags?.rotate ?? 0)
   const turned = Math.abs(rotation % 180) === 90
   // Los píxeles no cuadrados cambian el ancho con el que se ve el video.
@@ -70,7 +77,8 @@ export async function probe(path: string): Promise<MediaInfo> {
     width: turned ? video.height : width,
     height: turned ? width : video.height,
     videoCodec: video.codec_name,
-    audioCodec: audio?.codec_name ?? null
+    audioCodec: audio?.codec_name ?? null,
+    frameRate: frameRate ?? '30'
   }
 }
 
@@ -136,15 +144,44 @@ export async function playable(
   return proxy
 }
 
-/** Graba los subtítulos sobre el video. */
-export async function burn(
-  project: Project,
-  out: string,
-  resolution: Resolution,
-  signal?: AbortSignal,
+/** Un cuadro del comienzo, para la lista de recientes. */
+export async function thumbnail(video: string, out: string, duration: number): Promise<void> {
+  await run('ffmpeg', ['-v', 'error', '-y', '-ss', String(Math.min(1, duration / 2)), '-i', video, '-frames:v', '1', '-vf', 'scale=-2:96', '-q:v', '5', out])
+}
+
+/** Suma de condiciones agrupada en árbol, para que FFmpeg no se ahogue con cientos de recortes. */
+function either(terms: string[]): string {
+  if (terms.length === 1) return terms[0]
+  const half = Math.ceil(terms.length / 2)
+  return `(${either(terms.slice(0, half))}+${either(terms.slice(half))})`
+}
+
+/** Los tramos que quedan, ajustados a cuadros enteros para que audio y video no se separen. */
+export function keptSpans(cuts: Span[], duration: number, fps: number): Span[] {
+  const frame = (t: number) => Math.round(t * fps) / fps
+  const kept: Span[] = []
+  let from = 0
+  for (const cut of cuts) {
+    if (frame(cut.start) > from) kept.push({ start: from, end: frame(cut.start) })
+    from = Math.max(from, frame(cut.end))
+  }
+  if (duration - from > 1 / fps) kept.push({ start: from, end: duration })
+  return kept
+}
+
+export interface BurnOptions {
+  /** Tramos que se quitan, en segundos desde `start`. */
+  cuts?: Span[]
+  /** Dónde empieza en el video original, para exportar un clip; la duración es la del proyecto. */
+  start?: number
+  signal?: AbortSignal
   onProgress?: (value: number) => void
-): Promise<void> {
+}
+
+/** Graba los subtítulos sobre el video. */
+export async function burn(project: Project, out: string, resolution: Resolution, options: BurnOptions = {}): Promise<void> {
   const { media } = project
+  const { cuts = [], start, signal, onProgress } = options
   // Se trabaja en una carpeta temporal para no tener que escapar rutas dentro del filtro.
   const work = await mkdtemp(join(tmpdir(), 'subsub-'))
   // Se escribe aparte y se renombra al final: cancelar no destruye una exportación anterior.
@@ -160,13 +197,38 @@ export async function burn(
     const target = resolution === 'original' ? short : Math.min(short, Number(resolution))
     const scale = target / short
     const even = (n: number) => Math.max(2, Math.round((n * scale) / 2) * 2)
-    const filters = [`scale=${even(media.width)}:${even(media.height)}`, 'setsar=1', 'ass=subs.ass:fontsdir=fonts', 'format=yuv420p']
-    const copyAudio = media.audioCodec === 'aac' || media.audioCodec === 'mp3'
+    // Los subtítulos se graban antes de recortar, así que conservan su sitio.
+    const video = [`scale=${even(media.width)}:${even(media.height)}`, 'setsar=1', 'ass=subs.ass:fontsdir=fonts']
+    const clip = start === undefined ? [] : ['-ss', String(start), '-t', String(media.duration)]
+    const encodeAudio = ['-c:a', 'aac', '-b:a', '192k']
+    let filters: string[]
+    let length = media.duration
+
+    if (cuts.length) {
+      const rate = media.frameRate ?? '30'
+      const fps = rateOf(rate)
+      const kept = keptSpans(cuts, media.duration, fps)
+      if (!kept.length) throw new Error('Los recortes quitarían el video entero.')
+      length = kept.reduce((n, s) => n + s.end - s.start, 0)
+      const half = 0.5 / fps
+      const wanted = either(kept.map((s) => `gte(t,${(s.start - half).toFixed(5)})*lt(t,${(s.end - half).toFixed(5)})`))
+      const graph = [`[0:v:0]${[...video, `fps=${rate}`, `select='${wanted}'`, `setpts=N/(${rate})/TB`, 'format=yuv420p'].join(',')}[v]`]
+      if (media.audioCodec) {
+        graph.push(`[0:a:0]${SYNC},asplit=${kept.length}${kept.map((_, i) => `[s${i}]`).join('')}`)
+        kept.forEach((s, i) => graph.push(`[s${i}]atrim=start=${s.start.toFixed(5)}:end=${s.end.toFixed(5)},asetpts=PTS-STARTPTS[t${i}]`))
+        graph.push(`${kept.map((_, i) => `[t${i}]`).join('')}concat=n=${kept.length}:v=0:a=1[a]`)
+      }
+      await writeFile(join(work, 'filtros.txt'), graph.join(';\n'), 'utf8')
+      filters = ['-filter_complex_script', 'filtros.txt', '-map', '[v]', ...(media.audioCodec ? ['-map', '[a]', ...encodeAudio] : [])]
+    } else {
+      const copy = start === undefined && (media.audioCodec === 'aac' || media.audioCodec === 'mp3')
+      filters = ['-map', '0:v:0', '-map', '0:a:0?', '-vf', [...video, 'format=yuv420p'].join(','), ...(copy ? ['-c:a', 'copy'] : encodeAudio)]
+    }
 
     await run(
       'ffmpeg',
-      ['-v', 'error', '-y', '-i', project.videoPath, '-map', '0:v:0', '-map', '0:a:0?', '-vf', filters.join(','), '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', ...(copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']), '-movflags', '+faststart', '-progress', 'pipe:1', partial],
-      { cwd: work, signal, onSeconds: (s) => onProgress?.(Math.min(1, s / media.duration)) }
+      ['-v', 'error', '-y', ...clip, '-i', project.videoPath, ...filters, '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-movflags', '+faststart', '-progress', 'pipe:1', partial],
+      { cwd: work, signal, onSeconds: (s) => onProgress?.(Math.min(1, s / length)) }
     )
     await rename(partial, out)
   } catch (error) {

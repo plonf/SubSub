@@ -5,7 +5,7 @@ const STEPS = [
   {
     icon: '🎬',
     title: 'Sube tu video',
-    text: 'Arrástralo a la ventana o haz clic en el recuadro. El original no se toca: al exportar se crea un archivo nuevo.'
+    text: 'Arrástralo a la ventana o haz clic en el recuadro; si eliges varios, se procesan en cola. El original no se toca.'
   },
   {
     icon: '🗣️',
@@ -40,20 +40,43 @@ const FEATURES: [string, [string, string][]][] = [
       ['+ Línea', 'Agrega un subtítulo en un hueco.'],
       ['▶ Oír', 'Reproduce solo esa línea. Puedes bajar la velocidad junto a la barra del video.'],
       ['Partirlas', 'Si cambias a una letra grande, divide de una vez las líneas que no caben.'],
+      ['Sugerencias', 'En una línea dudosa, un botón cambia la palabra por la otra lectura posible.'],
       ['Deshacer / Rehacer', 'Vuelve atrás sin miedo.']
+    ]
+  ],
+  [
+    'Estilo',
+    [
+      ['Animación', 'Resalta, pinta o hace aparecer cada palabra cuando se dice.'],
+      ['Palabras clave', 'Se muestran siempre en el color de resaltado.'],
+      ['Palabras por subtítulo', 'Reparte todo el texto en líneas de 1, 3, 5 palabras o frases.'],
+      ['Guardar mi estilo', 'Pon un nombre y úsalo en otros videos.'],
+      ['Zonas seguras', 'Junto a la barra del video: muestra lo que taparía TikTok, Reels o Shorts.']
+    ]
+  ],
+  [
+    'Herramientas',
+    [
+      ['Buscar y reemplazar', 'Corrige una palabra en todo el video (Ctrl + F). Puede recordarla para otros.'],
+      ['Recortar', 'Quita pausas largas y muletillas. La vista previa las salta.'],
+      ['Aplicar un guion', 'Pega lo que se dijo y los subtítulos toman ese texto.'],
+      ['Sacar clips', 'Exporta tramos sueltos; con tu clave, Claude propone los mejores.'],
+      ['Textos para publicar', 'Títulos, descripción, hashtags y capítulos con Claude.']
     ]
   ],
   [
     'Traducción',
     [
       ['Traducir', 'Necesita tu clave de Anthropic (en Ajustes) y se paga por uso.'],
-      ['Mostrar', 'Original, traducción o las dos a la vez (bilingüe).']
+      ['Mostrar', 'Original, traducción o las dos a la vez (bilingüe).'],
+      ['Actualizaciones', 'La app avisa cuando hay una versión nueva y se instala sola.']
     ]
   ],
   [
     'Teclado',
     [
       ['Barra espaciadora', 'Reproducir o pausar.'],
+      ['Enter', 'Pasa a la línea siguiente; con Mayús escribe un salto de línea.'],
       ['Ctrl + Z / Ctrl + Mayús + Z', 'Deshacer y rehacer (⌘ en Mac).']
     ]
   ]
